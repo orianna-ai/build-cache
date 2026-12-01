@@ -12,6 +12,10 @@ bucket, to each build tool in the protocol that tool speaks:
 go install github.com/orianna-ai/build-cache@latest
 ```
 
+Or download a binary for macOS or Linux from
+[Releases](https://github.com/orianna-ai/build-cache/releases). Pushing a `v*` tag builds and
+publishes one with [GoReleaser](https://goreleaser.com).
+
 ## Run
 
 Choose a store with a subcommand, and configure it with that subcommand's flags.

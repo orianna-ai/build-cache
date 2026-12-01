@@ -14,11 +14,15 @@ import (
 
 var serverConfig cache.Config
 
+// version is the version of the build, which a release sets with `-ldflags`.
+var version = "dev"
+
 var rootCmd = &cobra.Command{
 	Use:          "build-cache",
 	Short:        "Serve a remote build cache to Xcode, ccache, Gradle and Bazel",
 	Long:         "Serve a remote build cache to Xcode, ccache, Gradle and Bazel. Choose a store with a subcommand, and configure it with that subcommand's flags.",
 	SilenceUsage: true,
+	Version:      version,
 }
 
 // Execute runs the command line until it finishes or the process is interrupted, and exits with a
