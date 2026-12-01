@@ -64,7 +64,7 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, target
 	}
 	defer os.RemoveAll(dir)
 
-	if err := readArtifact(response.Body, dir); err != nil {
+	if err := unpackArtifact(response.Body, dir); err != nil {
 		return err
 	}
 
@@ -72,10 +72,10 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, target
 		return err
 	}
 
-	return os.Rename(filepath.Join(dir, artifactRoot), target)
+	return os.Rename(filepath.Join(dir, tarballRoot), target)
 }
 
-func readArtifact(reader io.Reader, dir string) error {
+func unpackArtifact(reader io.Reader, dir string) error {
 	gzipReader, err := gzip.NewReader(reader)
 	if err != nil {
 		return err
@@ -99,7 +99,7 @@ func readArtifact(reader io.Reader, dir string) error {
 		}
 
 		name := strings.TrimSuffix(header.Name, "/")
-		if name != artifactRoot && !strings.HasPrefix(name, artifactRoot+"/") {
+		if name != tarballRoot && !strings.HasPrefix(name, tarballRoot+"/") {
 			return fmt.Errorf("%q is outside the artifact", header.Name)
 		}
 
@@ -110,7 +110,7 @@ func readArtifact(reader io.Reader, dir string) error {
 			err = root.MkdirAll(name, mode)
 
 		case tar.TypeReg:
-			err = writeArtifactFile(root, name, mode, tarReader)
+			err = unpackFile(root, name, mode, tarReader)
 
 		case tar.TypeSymlink:
 			err = root.Symlink(header.Linkname, name)
@@ -125,7 +125,7 @@ func readArtifact(reader io.Reader, dir string) error {
 	}
 }
 
-func writeArtifactFile(root *os.Root, name string, mode os.FileMode, contents io.Reader) error {
+func unpackFile(root *os.Root, name string, mode os.FileMode, contents io.Reader) error {
 	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err

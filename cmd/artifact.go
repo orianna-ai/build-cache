@@ -6,7 +6,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const artifactRoot = "artifact"
+const tarballRoot = "artifact"
 
 var artifactCmd = &cobra.Command{
 	Use:   "artifact",

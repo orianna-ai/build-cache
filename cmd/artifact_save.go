@@ -36,8 +36,8 @@ func init() {
 	cobra.CheckErr(artifactSaveCmd.MarkFlagRequired("key"))
 }
 
-func saveArtifact(ctx context.Context, httpAddress string, key string, root string) error {
-	if _, err := os.Lstat(root); err != nil {
+func saveArtifact(ctx context.Context, httpAddress string, key string, source string) error {
+	if _, err := os.Lstat(source); err != nil {
 		return err
 	}
 
@@ -45,7 +45,7 @@ func saveArtifact(ctx context.Context, httpAddress string, key string, root stri
 	defer reader.Close()
 
 	go func() {
-		writer.CloseWithError(writeArtifact(writer, root))
+		writer.CloseWithError(packArtifact(writer, source))
 	}()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPut, artifactURL(httpAddress, key), reader)
@@ -66,7 +66,7 @@ func saveArtifact(ctx context.Context, httpAddress string, key string, root stri
 	return nil
 }
 
-func writeArtifact(writer io.Writer, root string) error {
+func packArtifact(writer io.Writer, source string) error {
 	gzipWriter, err := gzip.NewWriterLevel(writer, gzip.BestSpeed)
 	if err != nil {
 		return err
@@ -74,7 +74,7 @@ func writeArtifact(writer io.Writer, root string) error {
 
 	tarWriter := tar.NewWriter(gzipWriter)
 
-	err = filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(source, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -96,12 +96,12 @@ func writeArtifact(writer io.Writer, root string) error {
 			return err
 		}
 
-		relative, err := filepath.Rel(root, file)
+		relative, err := filepath.Rel(source, file)
 		if err != nil {
 			return err
 		}
 
-		header.Name = path.Join(artifactRoot, filepath.ToSlash(relative))
+		header.Name = path.Join(tarballRoot, filepath.ToSlash(relative))
 		if info.IsDir() {
 			header.Name += "/"
 		}
