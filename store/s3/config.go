@@ -30,3 +30,11 @@ type Config struct {
 	// Region is the bucket's region. The default is the environment's.
 	Region string
 }
+
+func (c Config) maxConnections() int {
+	if c.MaxConnections == 0 {
+		return DefaultMaxConnections
+	}
+
+	return c.MaxConnections
+}

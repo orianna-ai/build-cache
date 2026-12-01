@@ -31,15 +31,10 @@ type Store struct {
 
 // NewStore constructs a store for the bucket in `config`.
 func NewStore(ctx context.Context, config Config) (*Store, error) {
-	maxConnections := config.MaxConnections
-	if maxConnections == 0 {
-		maxConnections = DefaultMaxConnections
-	}
-
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
 		transport.ForceAttemptHTTP2 = true
-		transport.MaxConnsPerHost = maxConnections
-		transport.MaxIdleConnsPerHost = maxConnections
+		transport.MaxConnsPerHost = config.maxConnections()
+		transport.MaxIdleConnsPerHost = config.maxConnections()
 	})
 
 	options := []func(*awsconfig.LoadOptions) error{
