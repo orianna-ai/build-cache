@@ -8,7 +8,7 @@ S3-compatible store.
 Install build-cache with Go, or download it from the latest release:
 
 ```sh
-# Go
+# go
 go install github.com/orianna-ai/build-cache@latest
 
 # curl
@@ -18,25 +18,25 @@ curl -fsSL "https://github.com/orianna-ai/build-cache/releases/latest/download/b
 Point your build tools at the cache:
 
 ```sh
-# Bazel
+# bazel
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
 
 # ccache
 build-cache setup ccache
 
-# Expo
+# expo
 export EXPO_OVERRIDE_METRO_CONFIG="$(build-cache setup metro)"
 
-# Gradle
+# gradle
 build-cache setup gradle
 
-# Metro
+# metro
 npx react-native start --config "$(build-cache setup metro)"
 
 # sccache
 export SCCACHE_CONF="$(build-cache setup sccache)"
 
-# Xcode
+# xcode
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
@@ -46,10 +46,10 @@ Serve your bucket while you build, with credentials from the standard AWS enviro
 export AWS_ACCESS_KEY_ID=...
 export AWS_SECRET_ACCESS_KEY=...
 
-# S3
+# s3
 build-cache serve s3 --bucket my-build-cache
 
-# R2
+# r2
 build-cache serve s3 --bucket my-build-cache --endpoint https://<account>.r2.cloudflarestorage.com --region auto
 ```
 
