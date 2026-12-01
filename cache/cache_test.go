@@ -8,15 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.uber.org/zap"
-
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestServer checks that a server replaces a socket left behind by a previous run, and that it
+// TestCache checks that a cache replaces a socket left behind by a previous run, and that it
 // serves its store over HTTP until it's stopped. It listens before it serves, so a request needn't
 // wait for it to start.
-func TestServer(t *testing.T) {
+func TestCache(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	socket := filepath.Join(t.TempDir(), "llvm", "llvm.sock")
 
@@ -37,17 +35,17 @@ func TestServer(t *testing.T) {
 		Entries: map[string][]byte{"http/key": []byte("hello")},
 	})
 
-	server, err := NewServer(config, zap.NewNop(), store)
+	cache, err := NewCache(config, store)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	done := make(chan error)
 	go func() {
-		done <- server.Serve(ctx)
+		done <- cache.Serve(ctx)
 	}()
 
-	response, err := http.Get("http://" + server.httpListener.Addr().String() + "/key")
+	response, err := http.Get("http://" + cache.httpListener.Addr().String() + "/key")
 	if err != nil {
 		t.Fatal(err)
 	}

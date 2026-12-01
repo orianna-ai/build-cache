@@ -3,6 +3,7 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/orianna-ai/build-cache/cache"
 	"github.com/orianna-ai/build-cache/store/s3"
 )
 
@@ -13,13 +14,14 @@ var s3Cmd = &cobra.Command{
 	Short: "Store the cache in an S3 bucket",
 	Long:  "Store the cache in an S3 bucket, or a bucket in a service that speaks S3's API, such as Cloudflare R2. Credentials come from the environment's AWS configuration.",
 	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Run: func(cmd *cobra.Command, args []string) {
 		store, err := s3.NewStore(cmd.Context(), s3Config)
-		if err != nil {
-			return err
-		}
+		cobra.CheckErr(err)
 
-		return serve(cmd.Context(), store)
+		c, err := cache.NewCache(cacheConfig, store)
+		cobra.CheckErr(err)
+
+		cobra.CheckErr(c.Serve(cmd.Context()))
 	},
 }
 
