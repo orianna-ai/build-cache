@@ -1,7 +1,7 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache, sccache and Gradle, backed by any S3-compatible
-store.
+A remote build cache for Xcode, Bazel, ccache, sccache, Gradle and Metro, backed by any
+S3-compatible store.
 
 ## Getting started
 
@@ -15,6 +15,12 @@ build-cache setup ccache
 build-cache setup gradle
 export SCCACHE_CONF="$(build-cache setup sccache)"
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
+```
+
+Metro has no global config, so pass its config to each Metro command:
+
+```sh
+npx react-native start --config "$(build-cache setup metro)"
 ```
 
 Then serve your bucket while you build. Credentials come from the standard AWS environment
