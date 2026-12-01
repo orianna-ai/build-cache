@@ -1,6 +1,6 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache, sccache, Gradle and Metro, backed by any
+A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro and Nx, backed by any
 S3-compatible store.
 
 ## Getting started
@@ -22,6 +22,7 @@ eval "$(build-cache setup bazel)"
 eval "$(build-cache setup ccache)"
 eval "$(build-cache setup gradle)"
 eval "$(build-cache setup metro)"
+eval "$(build-cache setup nx)"
 eval "$(build-cache setup sccache)"
 eval "$(build-cache setup xcode)"
 ```
@@ -64,19 +65,6 @@ flowchart LR
 - **A miss is never an error.** On a miss the build does the work itself. If the bucket can't be
   reached, build-cache answers with an error (`502 Bad Gateway` over HTTP, `ERROR` to Xcode) rather
   than a wrong result.
-
-Every tool's entries go in the same bucket, each under its own keys:
-
-| Key | Entry |
-|---|---|
-| `http/<path>` | The body of a `PUT` to `<path>` on the HTTP cache. |
-| `llvm/kv/<hex key>` | The ids of the objects a compilation produced. |
-| `llvm/cas/<hex hash>` | An object, by the BLAKE3 hash LLVM identifies it with. |
-
-LLVM objects are stored exactly as LLVM hashes them, so every object read back is checked against
-its id, and a corrupt one is an error rather than a wrong build. Connections to the bucket are
-capped, because a build makes thousands of requests at once, and on macOS a TLS handshake for each
-would exhaust the process's threads.
 
 ## Making changes
 
