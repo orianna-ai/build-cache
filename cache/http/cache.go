@@ -23,12 +23,15 @@ import (
 // Cache is an HTTP cache. A miss is a `404 Not Found`, which every client treats as a miss. A store
 // error is a `502 Bad Gateway`, which clients report and then build without the cache.
 type Cache struct {
+	// Logger logs requests that fail for any reason other than a miss.
 	Logger *zap.Logger
-	Store  store.Store
+
+	// Store is where the cache keeps its entries, each under `http/` and the request path.
+	Store store.Store
 }
 
-// Serve answers HTTP requests on `listener` until `ctx` is done, then waits up to 10 seconds for the
-// requests in flight to finish.
+// Serve answers HTTP requests on `listener` until `ctx` is done, then waits up to 10 seconds for
+// the requests in flight to finish.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	server := &http.Server{Handler: c}
 
@@ -48,6 +51,8 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	return nil
 }
 
+// ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
+// writes it, and `DELETE` removes it.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 

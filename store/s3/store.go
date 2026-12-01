@@ -17,11 +17,15 @@ import (
 )
 
 // Store is a `store.Store` backed by an S3 bucket, or a bucket in a service that speaks S3's API.
-// Every key is stored under `Prefix`, so several repositories can share a bucket without sharing
-// entries.
 type Store struct {
+	// Bucket is the name of the bucket.
 	Bucket string
+
+	// Client is the client the bucket is reached through, usually from `NewClient`.
 	Client *awss3.Client
+
+	// Prefix is prepended to every key, so several repositories can share a bucket without sharing
+	// entries.
 	Prefix string
 }
 
@@ -71,6 +75,7 @@ func NewClient(
 	return client, nil
 }
 
+// Delete deletes the object at `key`, if there is one.
 func (s *Store) Delete(ctx context.Context, key string) error {
 	_, err := s.Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
 		Bucket: aws.String(s.Bucket),
@@ -84,6 +89,8 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return err
 }
 
+// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It's a single
+// `GetObject`, so a hit and a miss each cost one request.
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	output, err := s.Client.GetObject(ctx, &awss3.GetObjectInput{
 		Bucket: aws.String(s.Bucket),
@@ -117,6 +124,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	return err
 }
 
+// Stat returns the size of the object at `key`, or `store.ErrNotFound` if there's none.
 func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 	output, err := s.Client.HeadObject(ctx, &awss3.HeadObjectInput{
 		Bucket: aws.String(s.Bucket),

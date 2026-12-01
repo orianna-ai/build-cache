@@ -16,12 +16,12 @@ type Store = s3.Store
 
 // NewClient constructs a client for the R2 buckets in an account. R2 authenticates with an R2 API
 // token's access key id and secret access key, which it reads from `AWS_ACCESS_KEY_ID` and
-// `AWS_SECRET_ACCESS_KEY` like any S3 client.
+// `AWS_SECRET_ACCESS_KEY` like any S3 client. R2 has a single region, `auto`.
 func NewClient(ctx context.Context, accountId string, maxConnections int) (*awss3.Client, error) {
 	return s3.NewClient(
 		ctx,
 		fmt.Sprintf("https://%s.r2.cloudflarestorage.com", accountId),
-		"auto", // R2 has a single region
+		"auto",
 		maxConnections,
 	)
 }

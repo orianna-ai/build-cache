@@ -59,7 +59,10 @@ type casService struct {
 	*Cache
 }
 
-func (c *casService) Get(ctx context.Context, request *casv1.CASGetRequest) (*casv1.CASGetResponse, error) {
+func (c *casService) Get(
+	ctx context.Context,
+	request *casv1.CASGetRequest,
+) (*casv1.CASGetResponse, error) {
 	id, err := parseId(request.GetCasId().GetId())
 	if err != nil {
 		return casGetError(err), nil
@@ -88,7 +91,10 @@ func (c *casService) Get(ctx context.Context, request *casv1.CASGetRequest) (*ca
 	}, nil
 }
 
-func (c *casService) Load(ctx context.Context, request *casv1.CASLoadRequest) (*casv1.CASLoadResponse, error) {
+func (c *casService) Load(
+	ctx context.Context,
+	request *casv1.CASLoadRequest,
+) (*casv1.CASLoadResponse, error) {
 	id, err := parseId(request.GetCasId().GetId())
 	if err != nil {
 		return casLoadError(err), nil
@@ -108,7 +114,10 @@ func (c *casService) Load(ctx context.Context, request *casv1.CASLoadRequest) (*
 	}, nil
 }
 
-func (c *casService) Put(ctx context.Context, request *casv1.CASPutRequest) (*casv1.CASPutResponse, error) {
+func (c *casService) Put(
+	ctx context.Context,
+	request *casv1.CASPutRequest,
+) (*casv1.CASPutResponse, error) {
 	references := []casId{}
 
 	for _, reference := range request.GetData().GetReferences() {
@@ -131,7 +140,10 @@ func (c *casService) Put(ctx context.Context, request *casv1.CASPutRequest) (*ca
 	}, nil
 }
 
-func (c *casService) Save(ctx context.Context, request *casv1.CASSaveRequest) (*casv1.CASSaveResponse, error) {
+func (c *casService) Save(
+	ctx context.Context,
+	request *casv1.CASSaveRequest,
+) (*casv1.CASSaveResponse, error) {
 	id, err := c.store(ctx, nil, request.GetData().GetBlob())
 	if err != nil {
 		c.Logger.Warn("failed to save object", zap.Error(err))

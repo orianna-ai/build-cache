@@ -17,6 +17,7 @@ type Store struct {
 	mutex   sync.RWMutex
 }
 
+// Delete removes the entry at `key`, if there is one.
 func (m *Store) Delete(ctx context.Context, key string) error {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
@@ -26,6 +27,7 @@ func (m *Store) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// Get returns the entry at `key`, or `store.ErrNotFound` if there's none.
 func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
@@ -38,6 +40,8 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(bytes.NewReader(entry)), int64(len(entry)), nil
 }
 
+// Put reads all of `body` into memory and stores it at `key`. It fails if `body` isn't `size`
+// bytes.
 func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	entry, err := io.ReadAll(body)
 	if err != nil {
@@ -60,6 +64,7 @@ func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	return nil
 }
 
+// Stat returns the size of the entry at `key`, or `store.ErrNotFound` if there's none.
 func (m *Store) Stat(ctx context.Context, key string) (int64, error) {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()

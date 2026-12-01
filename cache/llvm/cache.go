@@ -20,8 +20,11 @@ import (
 // (`CASDBService`), and a key-value store that maps the key of a compilation to the objects it
 // produced (`KeyValueDB`).
 type Cache struct {
+	// Logger logs requests that fail for any reason other than a miss.
 	Logger *zap.Logger
-	Store  store.Store
+
+	// Store is where the cache keeps its objects and values, under `llvm/cas/` and `llvm/kv/`.
+	Store store.Store
 
 	// TempDir is where objects are written when Xcode asks for them on disk rather than inline. Xcode
 	// moves the files it's given, so it must be on the same volume as Xcode's own cache. The default
@@ -30,9 +33,9 @@ type Cache struct {
 }
 
 // Serve answers gRPC requests on `listener` until `ctx` is done, then waits for the requests in
-// flight to finish.
+// flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on messages, which a
+// large object would exceed.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
-	// Xcode sends small objects inline, and gRPC's default 4 MiB limit would reject a large one.
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),

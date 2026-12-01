@@ -14,9 +14,9 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// keyValueService serves `KeyValueDB`, which maps the key of a compilation to the ids of the objects it
-// produced. Xcode looks a compilation up here before it compiles, so a miss is the common case and
-// must be cheap: it's a single request to the store.
+// keyValueService serves `KeyValueDB`, which maps the key of a compilation to the ids of the
+// objects it produced. Xcode looks a compilation up here before it compiles, so a miss is the
+// common case and must be cheap: it's a single request to the store.
 type keyValueService struct {
 	keyvaluev1.UnimplementedKeyValueDBServer
 	*Cache

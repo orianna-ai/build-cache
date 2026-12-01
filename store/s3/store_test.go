@@ -72,7 +72,8 @@ func newFakeS3(t *testing.T) (*Store, *fakeS3) {
 }
 
 // TestStore checks that entries round-trip through S3 under the prefix, and that a missing entry is
-// `ErrNotFound` rather than an error.
+// `ErrNotFound` rather than an error. It puts a body that can't be rewound, which only works because
+// the payload isn't signed.
 func TestStore(t *testing.T) {
 	ctx := context.Background()
 	s, fake := newFakeS3(t)
@@ -85,7 +86,6 @@ func TestStore(t *testing.T) {
 		t.Fatalf("got %v from stat, want store.ErrNotFound", err)
 	}
 
-	// A plain reader can't be rewound, so this only works if the payload isn't signed.
 	body := io.MultiReader(strings.NewReader("hello "), strings.NewReader("world"))
 	if err := s.Put(ctx, "key", body, 11); err != nil {
 		t.Fatal(err)
