@@ -5,7 +5,7 @@ S3-compatible store.
 
 ## Getting started
 
-### Install
+Install build-cache:
 
 ```sh
 go install github.com/orianna-ai/build-cache@latest
@@ -14,52 +14,33 @@ go install github.com/orianna-ai/build-cache@latest
 Binaries for macOS and Linux are also on
 [Releases](https://github.com/orianna-ai/build-cache/releases).
 
-### Bazel
+Point your build tools at it:
 
 ```sh
+# Bazel
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
-```
 
-### ccache
-
-```sh
+# ccache
 build-cache setup ccache
-```
 
-### Gradle
-
-```sh
-build-cache setup gradle
-```
-
-### Metro
-
-```sh
+# Expo
 export EXPO_OVERRIDE_METRO_CONFIG="$(build-cache setup metro)"
-```
 
-Outside Expo, pass Metro its config with `--config`:
+# Gradle
+build-cache setup gradle
 
-```sh
+# Metro
 npx react-native start --config "$(build-cache setup metro)"
-```
 
-### sccache
-
-```sh
+# sccache
 export SCCACHE_CONF="$(build-cache setup sccache)"
-```
 
-### Xcode
-
-```sh
+# Xcode
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
-### Serve
-
-Serve your bucket while you build. Credentials come from the standard AWS environment variables,
-or a profile in `~/.aws`:
+Then serve your bucket while you build. Credentials come from the standard AWS environment
+variables, or a profile in `~/.aws`:
 
 ```sh
 export AWS_ACCESS_KEY_ID=...
