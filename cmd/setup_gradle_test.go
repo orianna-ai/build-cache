@@ -26,16 +26,16 @@ func TestSetupGradle(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("GRADLE_USER_HOME", test.gradleUserHome)
 
-			path, err := setupGradle("127.0.0.1:12321")
+			output, err := setupGradle("127.0.0.1:12321")
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if path != test.want {
-				t.Fatalf("got %s, want %s", path, test.want)
+			if output != "" {
+				t.Fatalf("got %q, want no shell code", output)
 			}
 
-			script, err := os.ReadFile(path)
+			script, err := os.ReadFile(test.want)
 			if err != nil {
 				t.Fatal(err)
 			}

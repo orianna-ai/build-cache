@@ -11,13 +11,13 @@ import (
 var setupGradleCmd = &cobra.Command{
 	Use:   "gradle",
 	Short: "Point Gradle's remote build cache at the http cache",
-	Long:  "Point Gradle's remote build cache at the http cache, with an init script in the init.d directory of Gradle's user home.",
+	Long:  "Point Gradle's remote build cache at the http cache, with an init script in the init.d directory of Gradle's user home. It sets no environment variables.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		path, err := setupGradle(httpAddress)
+		script, err := setupGradle(httpAddress)
 		cobra.CheckErr(err)
 
-		fmt.Fprintln(cmd.OutOrStdout(), path)
+		fmt.Fprint(cmd.OutOrStdout(), script)
 	},
 }
 
@@ -57,5 +57,5 @@ func setupGradle(httpAddress string) (string, error) {
 		return "", err
 	}
 
-	return path, nil
+	return "", nil
 }

@@ -12,13 +12,15 @@ func TestSetupXcode(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	path, err := setupXcode("/tmp/llvm.sock")
+	script, err := setupXcode("/tmp/llvm.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if want := filepath.Join(home, ".build-cache", "xcode.xcconfig"); path != want {
-		t.Fatalf("got %s, want %s", path, want)
+	path := filepath.Join(home, ".build-cache", "xcode.xcconfig")
+
+	if want := "[ -n \"${XCODE_XCCONFIG_FILE:-}\" ] || export XCODE_XCCONFIG_FILE='" + path + "'\n"; script != want {
+		t.Fatalf("got %q, want %q", script, want)
 	}
 
 	got, err := os.ReadFile(path)

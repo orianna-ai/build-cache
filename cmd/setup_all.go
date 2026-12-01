@@ -9,14 +9,14 @@ import (
 
 var setupAllCmd = &cobra.Command{
 	Use:   "all",
-	Short: "Point every build tool at the cache, and print the shell code that sets their environment",
-	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the shell code that sets the environment variables some of them read, for eval \"$(build-cache setup all)\". A variable that's already set is left as it is. Bazel only reads its file once a bazelrc has a try-import of it.",
+	Short: "Point every build tool at the cache",
+	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the shell code they all print, for eval \"$(build-cache setup all)\".",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		exports, err := setupAll(httpAddress, llvmSocket)
+		script, err := setupAll(httpAddress, llvmSocket)
 		cobra.CheckErr(err)
 
-		fmt.Fprint(cmd.OutOrStdout(), exports)
+		fmt.Fprint(cmd.OutOrStdout(), script)
 	},
 }
 
@@ -25,45 +25,25 @@ func init() {
 }
 
 func setupAll(httpAddress string, llvmSocket string) (string, error) {
-	if _, err := setupBazel(httpAddress); err != nil {
-		return "", err
-	}
-
-	if _, err := setupGradle(httpAddress); err != nil {
-		return "", err
-	}
-
-	metro, err := setupMetro(httpAddress)
-	if err != nil {
-		return "", err
-	}
-
-	sccache, err := setupSccache(httpAddress)
-	if err != nil {
-		return "", err
-	}
-
-	xcode, err := setupXcode(llvmSocket)
-	if err != nil {
-		return "", err
-	}
-
-	exports := [][2]string{
-		{"CCACHE_REMOTE_STORAGE", setupCcache(httpAddress)},
-		{"EXPO_OVERRIDE_METRO_CONFIG", metro},
-		{"SCCACHE_CONF", sccache},
-		{"XCODE_XCCONFIG_FILE", xcode},
+	setups := []func() (string, error){
+		func() (string, error) { return setupBazel(httpAddress) },
+		func() (string, error) { return setupCcache(httpAddress) },
+		func() (string, error) { return setupGradle(httpAddress) },
+		func() (string, error) { return setupMetro(httpAddress) },
+		func() (string, error) { return setupSccache(httpAddress) },
+		func() (string, error) { return setupXcode(llvmSocket) },
 	}
 
 	var script strings.Builder
 
-	for _, export := range exports {
-		fmt.Fprintf(&script, "[ -n \"${%s:-}\" ] || export %s=%s\n", export[0], export[0], shellQuote(export[1]))
+	for _, setup := range setups {
+		output, err := setup()
+		if err != nil {
+			return "", err
+		}
+
+		script.WriteString(output)
 	}
 
 	return script.String(), nil
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

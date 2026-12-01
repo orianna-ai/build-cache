@@ -12,13 +12,15 @@ func TestSetupSccache(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	path, err := setupSccache("127.0.0.1:12321")
+	script, err := setupSccache("127.0.0.1:12321")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if want := filepath.Join(home, ".build-cache", "sccache.toml"); path != want {
-		t.Fatalf("got %s, want %s", path, want)
+	path := filepath.Join(home, ".build-cache", "sccache.toml")
+
+	if want := "[ -n \"${SCCACHE_CONF:-}\" ] || export SCCACHE_CONF='" + path + "'\n"; script != want {
+		t.Fatalf("got %q, want %q", script, want)
 	}
 
 	got, err := os.ReadFile(path)

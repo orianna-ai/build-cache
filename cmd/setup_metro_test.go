@@ -13,13 +13,15 @@ func TestSetupMetro(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	path, err := setupMetro("127.0.0.1:12321")
+	script, err := setupMetro("127.0.0.1:12321")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if want := filepath.Join(home, ".build-cache", "metro.config.js"); path != want {
-		t.Fatalf("got %s, want %s", path, want)
+	path := filepath.Join(home, ".build-cache", "metro.config.js")
+
+	if want := "[ -n \"${EXPO_OVERRIDE_METRO_CONFIG:-}\" ] || export EXPO_OVERRIDE_METRO_CONFIG='" + path + "'\n"; script != want {
+		t.Fatalf("got %q, want %q", script, want)
 	}
 
 	got, err := os.ReadFile(path)
