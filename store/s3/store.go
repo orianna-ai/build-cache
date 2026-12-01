@@ -33,8 +33,8 @@ type Store struct {
 func NewStore(ctx context.Context, config Config) (*Store, error) {
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
 		transport.ForceAttemptHTTP2 = true
-		transport.MaxConnsPerHost = config.maxConnections()
-		transport.MaxIdleConnsPerHost = config.maxConnections()
+		transport.MaxConnsPerHost = config.MaxConnections
+		transport.MaxIdleConnsPerHost = config.MaxConnections
 	})
 
 	options := []func(*awsconfig.LoadOptions) error{

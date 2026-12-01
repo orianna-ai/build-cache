@@ -10,8 +10,7 @@ type Config struct {
 	// Bucket is the name of the bucket.
 	Bucket string
 
-	// MaxConnections bounds the concurrent connections to R2. The default is
-	// `s3.DefaultMaxConnections`.
+	// MaxConnections bounds the concurrent connections to R2, as `s3.Config.MaxConnections` does.
 	MaxConnections int
 
 	// Prefix is prepended to every key, so several repositories can share a bucket without sharing

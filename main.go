@@ -48,7 +48,7 @@ func main() {
 
 	maxConnections := flag.Int(
 		"max_connections",
-		s3.DefaultMaxConnections,
+		256,
 		"maximum number of concurrent connections to the r2 or s3 bucket",
 	)
 
