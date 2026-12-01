@@ -11,13 +11,13 @@ import (
 var setupXcodeCmd = &cobra.Command{
 	Use:   "xcode",
 	Short: "Write an xcconfig that points Xcode's compilation cache at the llvm cache",
-	Long:  "Write an xcconfig that points Xcode's compilation cache at the llvm cache, to ~/.build-cache/xcode.xcconfig. Xcode has no global build settings, so builds only use it through XCODE_XCCONFIG_FILE or -xcconfig, or when another xcconfig includes it.",
+	Long:  "Write an xcconfig that points Xcode's compilation cache at the llvm cache, to ~/.build-cache/xcode.xcconfig, and export XCODE_XCCONFIG_FILE, which points xcodebuild at it. If XCODE_XCCONFIG_FILE is already set, include ~/.build-cache/xcode.xcconfig from that file instead.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		path, err := setupXcode(llvmSocket)
+		script, err := setupXcode(llvmSocket)
 		cobra.CheckErr(err)
 
-		fmt.Fprintln(cmd.OutOrStdout(), path)
+		fmt.Fprint(cmd.OutOrStdout(), script)
 	},
 }
 
@@ -48,5 +48,5 @@ COMPILATION_CACHE_REMOTE_SERVICE_PATH = %s
 		return "", err
 	}
 
-	return path, nil
+	return exportVariable("XCODE_XCCONFIG_FILE", path), nil
 }

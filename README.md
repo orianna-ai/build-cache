@@ -22,25 +22,26 @@ Point your build tools at the cache, all at once or one at a time:
 eval "$(build-cache setup all)"
 
 # bazel
-echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
+eval "$(build-cache setup bazel)"
 
 # ccache
-export CCACHE_REMOTE_STORAGE="$(build-cache setup ccache)"
+eval "$(build-cache setup ccache)"
 
 # expo
-export EXPO_OVERRIDE_METRO_CONFIG="$(build-cache setup metro)"
+eval "$(build-cache setup metro)"
 
 # gradle
-build-cache setup gradle
+eval "$(build-cache setup gradle)"
 
 # metro
-npx react-native start --config "$(build-cache setup metro)"
+eval "$(build-cache setup metro)"
+npx react-native start --config ~/.build-cache/metro.config.js
 
 # sccache
-export SCCACHE_CONF="$(build-cache setup sccache)"
+eval "$(build-cache setup sccache)"
 
 # xcode
-export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
+eval "$(build-cache setup xcode)"
 ```
 
 Serve the build cache while you build:
