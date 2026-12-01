@@ -5,17 +5,30 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"go.uber.org/zap"
+
+	httpcache "github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
 // TestRestoreArtifact restores stored directories and files over what's at the target path, and
 // checks that a missing key, or an artifact that reaches outside its root, leaves the path alone.
 func TestRestoreArtifact(t *testing.T) {
-	address, store := newTestCache(t)
+	store := memory.NewStore(memory.Config{})
+
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: zap.NewNop(),
+		Store:  store,
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -36,7 +49,14 @@ func TestRestoreArtifact(t *testing.T) {
 	})
 
 	app := filepath.Join(dir, "restored", "App.app")
-	writeTestFile(t, filepath.Join(app, "stale"), "stale", 0o644)
+
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(app, "stale"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := restoreArtifact(ctx, address, "ios", app); err != nil {
 		t.Fatal(err)

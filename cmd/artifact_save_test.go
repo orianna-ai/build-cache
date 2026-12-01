@@ -7,28 +7,55 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"go.uber.org/zap"
+
+	httpcache "github.com/orianna-ai/build-cache/cache/http"
+	"github.com/orianna-ai/build-cache/store/memory"
 )
 
 // TestSaveArtifact checks that a directory, with a nested executable and a symlink, and a single
 // file are stored as tarballs of entries relative to the saved path.
 func TestSaveArtifact(t *testing.T) {
-	address, store := newTestCache(t)
+	store := memory.NewStore(memory.Config{})
+
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: zap.NewNop(),
+		Store:  store,
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
 	ctx := context.Background()
 	dir := t.TempDir()
 
+	writeFile := func(file string, contents string, mode os.FileMode) {
+		t.Helper()
+
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(file, []byte(contents), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	app := filepath.Join(dir, "App.app")
-	writeTestFile(t, filepath.Join(app, "Info.plist"), "plist", 0o644)
-	writeTestFile(t, filepath.Join(app, "Frameworks", "Lib"), "lib", 0o755)
+	writeFile(filepath.Join(app, "Info.plist"), "plist", 0o644)
+	writeFile(filepath.Join(app, "Frameworks", "Lib"), "lib", 0o755)
 
 	if err := os.Symlink("Frameworks/Lib", filepath.Join(app, "Lib")); err != nil {
 		t.Fatal(err)
 	}
 
 	apk := filepath.Join(dir, "app.apk")
-	writeTestFile(t, apk, "apk", 0o644)
+	writeFile(apk, "apk", 0o644)
 
 	if err := saveArtifact(ctx, address, "ios", app); err != nil {
 		t.Fatal(err)
