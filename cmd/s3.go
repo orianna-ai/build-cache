@@ -21,7 +21,8 @@ var s3Cmd = &cobra.Command{
 		server, err := cache.NewServer(serverConfig, store)
 		cobra.CheckErr(err)
 
-		cobra.CheckErr(server.Serve(cmd.Context()))
+		err = server.Serve(cmd.Context())
+		cobra.CheckErr(err)
 	},
 }
 

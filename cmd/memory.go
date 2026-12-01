@@ -15,7 +15,8 @@ var memoryCmd = &cobra.Command{
 		server, err := cache.NewServer(serverConfig, memory.NewStore(memory.Config{}))
 		cobra.CheckErr(err)
 
-		cobra.CheckErr(server.Serve(cmd.Context()))
+		err = server.Serve(cmd.Context())
+		cobra.CheckErr(err)
 	},
 }
 
