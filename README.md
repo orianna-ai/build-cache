@@ -55,6 +55,7 @@ Run any command with `--help` for details.
 ## Setup
 
 ```sh
+echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
 build-cache setup ccache
 build-cache setup gradle
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
