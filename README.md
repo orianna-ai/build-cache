@@ -128,8 +128,7 @@ go generate ./api  # after changing the protos
 
 | Package | |
 |---|---|
-| `cmd` | The command line: `serve`, with a subcommand for each store, and `setup`. |
-| `setup` | Points build tools at the cache. |
+| `cmd` | The command line: `serve`, with a subcommand for each store, and `setup`, with a subcommand for each build tool. |
 | `cache` | `NewServer`, which serves a store on the HTTP address and LLVM socket. |
 | `cache/http`, `cache/llvm` | A `Cache` for each protocol. |
 | `store` | The `Store` interface. |

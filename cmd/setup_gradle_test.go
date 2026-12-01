@@ -1,4 +1,4 @@
-package setup
+package cmd
 
 import (
 	"os"
@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// TestGradle checks that the init script lands in Gradle's user home, which `GRADLE_USER_HOME`
+// TestSetupGradle checks that the init script lands in Gradle's user home, which `GRADLE_USER_HOME`
 // overrides, and points at the HTTP cache.
-func TestGradle(t *testing.T) {
+func TestSetupGradle(t *testing.T) {
 	home := t.TempDir()
 
 	tests := []struct {
@@ -26,7 +26,7 @@ func TestGradle(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("GRADLE_USER_HOME", test.gradleUserHome)
 
-			path, err := Gradle("127.0.0.1:12321")
+			path, err := setupGradle("127.0.0.1:12321")
 			if err != nil {
 				t.Fatal(err)
 			}

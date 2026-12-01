@@ -1,4 +1,4 @@
-package setup
+package cmd
 
 import (
 	"context"
@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// TestCcache checks that ccache is asked to set `remote_storage` to the HTTP cache, using a fake
+// TestSetupCcache checks that ccache is asked to set `remote_storage` to the HTTP cache, using a fake
 // `ccache` that records its arguments.
-func TestCcache(t *testing.T) {
+func TestSetupCcache(t *testing.T) {
 	bin := t.TempDir()
 	args := filepath.Join(bin, "args")
 
@@ -21,7 +21,7 @@ func TestCcache(t *testing.T) {
 
 	t.Setenv("PATH", bin)
 
-	if err := Ccache(context.Background(), "127.0.0.1:12321"); err != nil {
+	if err := setupCcache(context.Background(), "127.0.0.1:12321"); err != nil {
 		t.Fatal(err)
 	}
 
