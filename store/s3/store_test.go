@@ -57,7 +57,12 @@ func newFakeS3(t *testing.T) (*Store, *fakeS3) {
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 
-	s, err := NewStore(context.Background(), "bucket", "owner/name", server.URL, "auto", 4)
+	s, err := NewStore(context.Background(), Config{
+		Bucket:   "bucket",
+		Endpoint: server.URL,
+		Prefix:   "owner/name",
+		Region:   "auto",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +130,12 @@ func TestStore(t *testing.T) {
 // TestNewStoreCapsConnectionsPerHost checks that the store's client's transport bounds its connections,
 // which is what keeps a burst of requests from exhausting the process's threads on macOS.
 func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
-	s, err := NewStore(context.Background(), "bucket", "", "https://example.com", "auto", 7)
+	s, err := NewStore(context.Background(), Config{
+		Bucket:         "bucket",
+		Endpoint:       "https://example.com",
+		MaxConnections: 7,
+		Region:         "auto",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

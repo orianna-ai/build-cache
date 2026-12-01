@@ -51,7 +51,7 @@ func main() {
 
 	maxConnections := flag.Int(
 		"max_connections",
-		256,
+		s3.DefaultMaxConnections,
 		"maximum number of concurrent connections to the r2 or s3 bucket",
 	)
 
@@ -106,10 +106,21 @@ func main() {
 		s = &memory.Store{}
 
 	case "r2":
-		s, err = r2.NewStore(ctx, *r2AccountId, *bucket, *prefix, *maxConnections)
+		s, err = r2.NewStore(ctx, r2.Config{
+			AccountId:      *r2AccountId,
+			Bucket:         *bucket,
+			MaxConnections: *maxConnections,
+			Prefix:         *prefix,
+		})
 
 	case "s3":
-		s, err = s3.NewStore(ctx, *bucket, *prefix, *s3Endpoint, *s3Region, *maxConnections)
+		s, err = s3.NewStore(ctx, s3.Config{
+			Bucket:         *bucket,
+			Endpoint:       *s3Endpoint,
+			MaxConnections: *maxConnections,
+			Prefix:         *prefix,
+			Region:         *s3Region,
+		})
 
 	default:
 		err = fmt.Errorf("%q is not a store", *storeKind)

@@ -10,7 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
-	"github.com/aws/aws-sdk-go-v2/config"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -29,56 +29,45 @@ type Store struct {
 	Prefix string
 }
 
-// NewStore constructs a store for the keys under `prefix` in `bucket`, with a client configured from
-// the environment's AWS configuration, such as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. An
-// `endpoint` points it at a service that speaks S3's API instead of at AWS, and an empty `region`
-// leaves the environment's region.
-//
-// A build makes thousands of cache requests at once, and without a limit the client would open a
-// connection for each of them. On macOS every TLS handshake holds an OS thread while the Security
-// framework verifies the certificate, so a few thousand at once exhaust the process's threads and
-// the Go runtime aborts. `maxConnections` bounds the connections per host, and requests beyond it
-// wait for one to free up or share one over HTTP/2.
-func NewStore(
-	ctx context.Context,
-	bucket string,
-	prefix string,
-	endpoint string,
-	region string,
-	maxConnections int,
-) (*Store, error) {
+// NewStore constructs a store for the bucket in `config`.
+func NewStore(ctx context.Context, config Config) (*Store, error) {
+	maxConnections := config.MaxConnections
+	if maxConnections == 0 {
+		maxConnections = DefaultMaxConnections
+	}
+
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
 		transport.ForceAttemptHTTP2 = true
 		transport.MaxConnsPerHost = maxConnections
 		transport.MaxIdleConnsPerHost = maxConnections
 	})
 
-	options := []func(*config.LoadOptions) error{
-		config.WithHTTPClient(httpClient),
-		config.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
-		config.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
+	options := []func(*awsconfig.LoadOptions) error{
+		awsconfig.WithHTTPClient(httpClient),
+		awsconfig.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
+		awsconfig.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
 	}
 
-	if region != "" {
-		options = append(options, config.WithRegion(region))
+	if config.Region != "" {
+		options = append(options, awsconfig.WithRegion(config.Region))
 	}
 
-	cfg, err := config.LoadDefaultConfig(ctx, options...)
+	awsConfig, err := awsconfig.LoadDefaultConfig(ctx, options...)
 	if err != nil {
 		return nil, err
 	}
 
-	client := awss3.NewFromConfig(cfg, func(options *awss3.Options) {
-		if endpoint != "" {
-			options.BaseEndpoint = aws.String(endpoint)
+	client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+		if config.Endpoint != "" {
+			options.BaseEndpoint = aws.String(config.Endpoint)
 			options.UsePathStyle = true
 		}
 	})
 
 	store := &Store{
-		Bucket: bucket,
+		Bucket: config.Bucket,
 		Client: client,
-		Prefix: prefix,
+		Prefix: config.Prefix,
 	}
 
 	return store, nil
