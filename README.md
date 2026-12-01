@@ -1,6 +1,7 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache and Gradle, backed by any S3-compatible store.
+A remote build cache for Xcode, Bazel, ccache, sccache and Gradle, backed by any S3-compatible
+store.
 
 ## Getting started
 
@@ -12,6 +13,7 @@ go install github.com/orianna-ai/build-cache@latest
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
 build-cache setup ccache
 build-cache setup gradle
+export SCCACHE_CONF="$(build-cache setup sccache)"
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
