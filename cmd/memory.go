@@ -12,10 +12,10 @@ var memoryCmd = &cobra.Command{
 	Short: "Store the cache in memory, until the command stops",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		c, err := cache.NewCache(cacheConfig, memory.NewStore(memory.Config{}))
+		server, err := cache.NewServer(serverConfig, memory.NewStore(memory.Config{}))
 		cobra.CheckErr(err)
 
-		cobra.CheckErr(c.Serve(cmd.Context()))
+		cobra.CheckErr(server.Serve(cmd.Context()))
 	},
 }
 

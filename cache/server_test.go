@@ -11,10 +11,10 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestCache checks that a cache replaces a socket left behind by a previous run, and that it
+// TestServer checks that a server replaces a socket left behind by a previous run, and that it
 // serves its store over HTTP until it's stopped. It listens before it serves, so a request needn't
 // wait for it to start.
-func TestCache(t *testing.T) {
+func TestServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	socket := filepath.Join(t.TempDir(), "llvm", "llvm.sock")
 
@@ -35,17 +35,17 @@ func TestCache(t *testing.T) {
 		Entries: map[string][]byte{"http/key": []byte("hello")},
 	})
 
-	cache, err := NewCache(config, store)
+	server, err := NewServer(config, store)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	done := make(chan error)
 	go func() {
-		done <- cache.Serve(ctx)
+		done <- server.Serve(ctx)
 	}()
 
-	response, err := http.Get("http://" + cache.httpListener.Addr().String() + "/key")
+	response, err := http.Get("http://" + server.httpListener.Addr().String() + "/key")
 	if err != nil {
 		t.Fatal(err)
 	}

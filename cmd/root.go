@@ -12,7 +12,7 @@ import (
 	"github.com/orianna-ai/build-cache/cache"
 )
 
-var cacheConfig cache.Config
+var serverConfig cache.Config
 
 var rootCmd = &cobra.Command{
 	Use:          "build-cache",
@@ -37,6 +37,6 @@ func init() {
 	home, err := os.UserHomeDir()
 	cobra.CheckErr(err)
 
-	rootCmd.PersistentFlags().StringVar(&cacheConfig.HTTPAddress, "http-address", "127.0.0.1:12321", "address to serve the http cache on, or empty to not serve it")
-	rootCmd.PersistentFlags().StringVar(&cacheConfig.LLVMSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket to serve the llvm cache on, or empty to not serve it")
+	rootCmd.PersistentFlags().StringVar(&serverConfig.HTTPAddress, "http-address", "127.0.0.1:12321", "address to serve the http cache on, or empty to not serve it")
+	rootCmd.PersistentFlags().StringVar(&serverConfig.LLVMSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket to serve the llvm cache on, or empty to not serve it")
 }

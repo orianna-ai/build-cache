@@ -18,10 +18,10 @@ var s3Cmd = &cobra.Command{
 		store, err := s3.NewStore(cmd.Context(), s3Config)
 		cobra.CheckErr(err)
 
-		c, err := cache.NewCache(cacheConfig, store)
+		server, err := cache.NewServer(serverConfig, store)
 		cobra.CheckErr(err)
 
-		cobra.CheckErr(c.Serve(cmd.Context()))
+		cobra.CheckErr(server.Serve(cmd.Context()))
 	},
 }
 

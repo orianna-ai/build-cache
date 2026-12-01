@@ -1,6 +1,6 @@
 package cache
 
-// Config configures a `Cache`.
+// Config configures a `Server`.
 type Config struct {
 	// HTTPAddress is the TCP address to serve the HTTP cache on, for ccache, Gradle and Bazel. If
 	// it's empty, the HTTP cache isn't served.
