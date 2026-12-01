@@ -65,10 +65,11 @@ Run any command with `--help` for details.
 |---|---|
 | `build-cache setup gradle` | Writes an init script to `~/.gradle/init.d` (or `$GRADLE_USER_HOME/init.d`) that points Gradle's remote build cache at the HTTP cache. |
 | `build-cache setup ccache` | Sets `remote_storage` with `ccache --set-config`, so ccache writes it to whichever configuration file it reads. |
+| `build-cache setup xcode <xcconfig>` | Adds settings to an xcconfig that turn on Xcode's compilation cache and point it at the LLVM socket, in a block it replaces on reruns. Xcode has no global build settings, so build with `XCODE_XCCONFIG_FILE` set to the xcconfig, or `#include` it from another. |
 
 To configure a tool by hand instead, or for tools `setup` doesn't cover yet:
 
-**Xcode** (26 or later): set these build settings, for example in an `.xcconfig`:
+**Xcode** (26 or later), which `setup xcode` writes for you: set these build settings, for example in an `.xcconfig`:
 
 ```
 COMPILATION_CACHE_ENABLE_CACHING = YES
