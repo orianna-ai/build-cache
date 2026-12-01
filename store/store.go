@@ -1,5 +1,3 @@
-// Package store is where a cache keeps its entries. Every cache keeps its entries in a `Store`, so
-// a cache never knows whether it's backed by S3, R2 or memory.
 package store
 
 import (

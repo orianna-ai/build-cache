@@ -1,4 +1,3 @@
-// Package r2 keeps a cache's entries in Cloudflare R2.
 package r2
 
 import (

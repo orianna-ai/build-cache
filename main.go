@@ -1,6 +1,3 @@
-// Command build-cache is a remote build cache. It runs next to a build and serves a store to the
-// build's tools in the protocol each one speaks: LLVM's compilation cache for Xcode over a Unix
-// socket, and an HTTP cache for ccache, Gradle and Bazel.
 package main
 
 import (

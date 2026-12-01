@@ -1,7 +1,3 @@
-// Package http serves a cache over plain HTTP: `GET` and `HEAD` read an entry, `PUT` writes
-// one, and `DELETE` removes one, with the request path as its key. That's the protocol of ccache's
-// `http` remote storage, Gradle's HTTP build cache and Bazel's HTTP remote cache, so one cache
-// serves all of them.
 package http
 
 import (
@@ -20,8 +16,11 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// Cache is an HTTP cache. A miss is a `404 Not Found`, which every client treats as a miss. A store
-// error is a `502 Bad Gateway`, which clients report and then build without the cache.
+// Cache is an HTTP cache: `GET` and `HEAD` read an entry, `PUT` writes one, and `DELETE` removes
+// one, with the request path as its key. That's the protocol of ccache's `http` remote storage,
+// Gradle's HTTP build cache and Bazel's HTTP remote cache, so one cache serves all of them. A miss
+// is a `404 Not Found`, which every client treats as a miss. A store error is a `502 Bad Gateway`,
+// which clients report and then build without the cache.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
 	Logger *zap.Logger

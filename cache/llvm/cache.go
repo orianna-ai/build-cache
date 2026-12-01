@@ -1,6 +1,3 @@
-// Package llvm serves LLVM's remote caching protocol, which is what Xcode's
-// `COMPILATION_CACHE_ENABLE_PLUGIN` talks to over the gRPC socket in
-// `COMPILATION_CACHE_REMOTE_SERVICE_PATH`.
 package llvm
 
 import (
@@ -16,9 +13,10 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// Cache is an LLVM compilation cache. It's two gRPC services: a content-addressed store of objects
-// (`CASDBService`), and a key-value store that maps the key of a compilation to the objects it
-// produced (`KeyValueDB`).
+// Cache is an LLVM compilation cache, which Xcode talks to over the socket in
+// `COMPILATION_CACHE_REMOTE_SERVICE_PATH`. It's two gRPC services: a content-addressed store of
+// objects (`CASDBService`), and a key-value store that maps the key of a compilation to the objects
+// it produced (`KeyValueDB`).
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
 	Logger *zap.Logger
