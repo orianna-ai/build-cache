@@ -40,7 +40,8 @@ export SCCACHE_CONF="$(build-cache setup sccache)"
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
-Serve your bucket while you build, with credentials from the standard AWS environment variables:
+Serve the build cache while you build, with credentials from the standard AWS environment
+variables:
 
 ```sh
 export AWS_ACCESS_KEY_ID=...
