@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "datasourceTemplate": "go",
+      "depNameTemplate": "github.com/bufbuild/buf",
+      "managerFilePatterns": [
+        "/^api/api\\.go$/"
+      ],
+      "matchStrings": [
+        "go run github\\.com/bufbuild/buf/cmd/buf@(?<currentValue>v\\S+)"
+      ]
+    }
+  ],
+  "extends": [
+    "config:recommended",
+    ":semanticCommitTypeAll(chore)"
+  ],
+  "gomod": {
+    "postUpdateOptions": [
+      "gomodTidy",
+      "gomodUpdateImportPaths"
+    ]
+  },
+  "pre-commit": {
+    "enabled": true
+  },
+  "rebaseWhen": "never"
+}
