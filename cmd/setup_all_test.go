@@ -34,7 +34,7 @@ func TestSetupAll(t *testing.T) {
 		}
 	}
 
-	script := exports + `printf '%s\n' "$EXPO_OVERRIDE_METRO_CONFIG" "$SCCACHE_CONF" "$TURBO_API" "$TURBO_TEAM" "$TURBO_TOKEN" "$XCODE_XCCONFIG_FILE"`
+	script := exports + `printf '%s\n' "$EXPO_OVERRIDE_METRO_CONFIG" "$SCCACHE_CONF" "$XCODE_XCCONFIG_FILE"`
 
 	command := exec.Command("/bin/sh", "-c", script)
 	command.Env = []string{"XCODE_XCCONFIG_FILE=/custom.xcconfig"}
@@ -47,9 +47,6 @@ func TestSetupAll(t *testing.T) {
 	want := []string{
 		filepath.Join(home, ".build-cache", "metro.config.js"),
 		filepath.Join(home, ".build-cache", "sccache.toml"),
-		"http://127.0.0.1:12321/turbo",
-		"build-cache",
-		"build-cache",
 		"/custom.xcconfig",
 	}
 

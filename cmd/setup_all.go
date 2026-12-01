@@ -56,23 +56,16 @@ func setupAll(ctx context.Context, httpAddress string, llvmSocket string) (strin
 		return "", err
 	}
 
-	exports := [][][2]string{
-		{{"EXPO_OVERRIDE_METRO_CONFIG", metro}},
-		{{"SCCACHE_CONF", sccache}},
-		{{"TURBO_API", "http://" + httpAddress + "/turbo"}, {"TURBO_TEAM", "build-cache"}, {"TURBO_TOKEN", "build-cache"}},
-		{{"XCODE_XCCONFIG_FILE", xcode}},
+	exports := [][2]string{
+		{"EXPO_OVERRIDE_METRO_CONFIG", metro},
+		{"SCCACHE_CONF", sccache},
+		{"XCODE_XCCONFIG_FILE", xcode},
 	}
 
 	var script strings.Builder
 
-	for _, variables := range exports {
-		fmt.Fprintf(&script, `[ -n "${%s:-}" ] || export`, variables[0][0])
-
-		for _, variable := range variables {
-			fmt.Fprintf(&script, " %s=%s", variable[0], shellQuote(variable[1]))
-		}
-
-		script.WriteString("\n")
+	for _, export := range exports {
+		fmt.Fprintf(&script, "[ -n \"${%s:-}\" ] || export %s=%s\n", export[0], export[0], shellQuote(export[1]))
 	}
 
 	return script.String(), nil
