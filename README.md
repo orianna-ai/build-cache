@@ -15,14 +15,17 @@ go install github.com/orianna-ai/build-cache@latest
 curl -fsSL "https://github.com/orianna-ai/build-cache/releases/latest/download/build-cache-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C /usr/local/bin build-cache
 ```
 
-Point your build tools at the cache:
+Point your build tools at the cache, all at once or one at a time:
 
 ```sh
+# all
+eval "$(build-cache setup all)"
+
 # bazel
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
 
 # ccache
-build-cache setup ccache
+export CCACHE_REMOTE_STORAGE="$(build-cache setup ccache)"
 
 # expo
 export EXPO_OVERRIDE_METRO_CONFIG="$(build-cache setup metro)"
