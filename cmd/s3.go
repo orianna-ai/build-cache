@@ -35,5 +35,5 @@ func init() {
 	s3Cmd.Flags().StringVar(&s3Config.Prefix, "prefix", "", "prefix of every key in the bucket, so several caches can share it")
 	s3Cmd.Flags().StringVar(&s3Config.Region, "region", "", "region of the bucket, or empty to use the environment's")
 
-	s3Cmd.MarkFlagRequired("bucket")
+	cobra.CheckErr(s3Cmd.MarkFlagRequired("bucket"))
 }

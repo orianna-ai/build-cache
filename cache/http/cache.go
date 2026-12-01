@@ -40,7 +40,9 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		server.Shutdown(shutdownCtx)
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			c.Logger.Warn("failed to shut down http cache", zap.Error(err))
+		}
 	}()
 
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
