@@ -17,7 +17,6 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/orianna-ai/build-cache/cache"
 	"github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/cache/llvm"
 	"github.com/orianna-ai/build-cache/store"
@@ -134,7 +133,7 @@ func main() {
 		panic("-bucket is required")
 	}
 
-	caches := map[net.Listener]cache.Cache{}
+	group, ctx := errgroup.WithContext(ctx)
 
 	if *httpAddress != "" {
 		listener, err := net.Listen("tcp", *httpAddress)
@@ -142,10 +141,16 @@ func main() {
 			panic(err)
 		}
 
-		caches[listener] = &http.Cache{
+		cache := &http.Cache{
 			Logger: logger,
 			Store:  s,
 		}
+
+		logger.Info("serving http cache", zap.Stringer("address", listener.Addr()))
+
+		group.Go(func() error {
+			return cache.Serve(ctx, listener)
+		})
 	}
 
 	if *llvmSocket != "" {
@@ -154,16 +159,12 @@ func main() {
 			panic(err)
 		}
 
-		caches[listener] = &llvm.Cache{
+		cache := &llvm.Cache{
 			Logger: logger,
 			Store:  s,
 		}
-	}
 
-	group, ctx := errgroup.WithContext(ctx)
-
-	for listener, cache := range caches {
-		logger.Info("serving cache", zap.Stringer("address", listener.Addr()))
+		logger.Info("serving llvm cache", zap.Stringer("address", listener.Addr()))
 
 		group.Go(func() error {
 			return cache.Serve(ctx, listener)

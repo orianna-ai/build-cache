@@ -37,7 +37,7 @@ AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... build-cache \
 ## Layout
 
 - `store`: the `Store` interface, and a package for each implementation: `memory`, `r2` and `s3`.
-- `cache`: the `Cache` interface, and a package for each protocol: `http` and `llvm`.
+- `cache`: a package for each protocol: `http` and `llvm`. Each has a `Cache` that serves a `Store`.
 - `api`: the LLVM compilation cache protocol.
 
 ## Use
