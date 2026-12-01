@@ -54,46 +54,10 @@ Run any command with `--help` for details.
 
 ## Set up build tools
 
-`build-cache setup` points a build tool at the cache, for every build the current user runs.
-
-| Command | What it does |
-|---|---|
-| `build-cache setup gradle` | Writes an init script to `~/.gradle/init.d` (or `$GRADLE_USER_HOME/init.d`) that points Gradle's remote build cache at the HTTP cache. |
-| `build-cache setup ccache` | Sets `remote_storage` with `ccache --set-config`, so ccache writes it to whichever configuration file it reads. |
-| `build-cache setup xcode` | Writes `~/.build-cache/xcode.xcconfig`, which turns on Xcode's compilation cache and points it at the LLVM socket, and prints its path. Xcode has no global build settings, so build with `export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"`, or `#include` it from your own xcconfig. |
-
-To configure a tool by hand instead, or for tools `setup` doesn't cover yet:
-
-**Xcode** (26 or later), which `setup xcode` writes for you: set these build settings, for example in an `.xcconfig`:
-
-```
-COMPILATION_CACHE_ENABLE_CACHING = YES
-COMPILATION_CACHE_ENABLE_PLUGIN = YES
-COMPILATION_CACHE_REMOTE_SERVICE_PATH = $(HOME)/.build-cache/llvm.sock
-```
-
-**ccache**, which `setup ccache` does for you:
-
 ```sh
-export CCACHE_REMOTE_STORAGE="http://127.0.0.1:12321/ccache"
-```
-
-**Gradle**, which `setup gradle` does for you, in `settings.gradle`:
-
-```groovy
-buildCache {
-    remote(HttpBuildCache) {
-        url = "http://127.0.0.1:12321/gradle/"
-        allowInsecureProtocol = true
-        push = true
-    }
-}
-```
-
-**Bazel**:
-
-```sh
-bazel build --remote_cache=http://127.0.0.1:12321/bazel //...
+build-cache setup ccache
+build-cache setup gradle
+export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
 ## How it works
