@@ -1,0 +1,38 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+var setupCcacheCmd = &cobra.Command{
+	Use:   "ccache",
+	Short: "Point ccache's remote storage at the http cache",
+	Long:  "Point ccache's remote storage at the http cache, by setting remote_storage in ccache's configuration with ccache --set-config.",
+	Args:  cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		err := setupCcache(cmd.Context(), httpAddress)
+		cobra.CheckErr(err)
+	},
+}
+
+func init() {
+	setupCmd.AddCommand(setupCcacheCmd)
+}
+
+func setupCcache(ctx context.Context, httpAddress string) error {
+	remoteStorage := fmt.Sprintf("http://%s/ccache", httpAddress)
+
+	output, err := exec.CommandContext(ctx, "ccache", "--set-config", "remote_storage="+remoteStorage).CombinedOutput()
+	if output := strings.TrimSpace(string(output)); err != nil && output != "" {
+		return fmt.Errorf("ccache --set-config failed: %w: %s", err, output)
+	} else if err != nil {
+		return fmt.Errorf("ccache --set-config failed: %w", err)
+	}
+
+	return nil
+}

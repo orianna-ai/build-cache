@@ -8,19 +8,23 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
-
-	"github.com/orianna-ai/build-cache/cache"
 )
 
-var serverConfig cache.Config
+const httpAddress = "127.0.0.1:12321"
 
-// version is the version of the build, which a release sets with `-ldflags`.
+var llvmSocket = func() string {
+	home, err := os.UserHomeDir()
+	cobra.CheckErr(err)
+
+	return filepath.Join(home, ".build-cache", "llvm.sock")
+}()
+
 var version = "dev"
 
 var rootCmd = &cobra.Command{
 	Use:          "build-cache",
-	Short:        "Serve a remote build cache to Xcode, ccache, Gradle and Bazel",
-	Long:         "Serve a remote build cache to Xcode, ccache, Gradle and Bazel. Choose a store with a subcommand, and configure it with that subcommand's flags.",
+	Short:        "A remote build cache for Xcode, ccache, Gradle and Bazel",
+	Long:         "A remote build cache for Xcode, ccache, Gradle and Bazel. Serve a store to build tools with serve, and point build tools at it with setup.",
 	SilenceUsage: true,
 	Version:      version,
 }
@@ -35,12 +39,4 @@ func Execute() {
 	if err != nil {
 		os.Exit(1)
 	}
-}
-
-func init() {
-	home, err := os.UserHomeDir()
-	cobra.CheckErr(err)
-
-	rootCmd.PersistentFlags().StringVar(&serverConfig.HTTPAddress, "http-address", "127.0.0.1:12321", "address to serve the http cache on, or empty to not serve it")
-	rootCmd.PersistentFlags().StringVar(&serverConfig.LLVMSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket to serve the llvm cache on, or empty to not serve it")
 }

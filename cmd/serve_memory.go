@@ -7,7 +7,7 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-var memoryCmd = &cobra.Command{
+var serveMemoryCmd = &cobra.Command{
 	Use:   "memory",
 	Short: "Store the cache in memory, until the command stops",
 	Args:  cobra.NoArgs,
@@ -21,5 +21,5 @@ var memoryCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(memoryCmd)
+	serveCmd.AddCommand(serveMemoryCmd)
 }
