@@ -1019,8 +1019,8 @@ const file_compilation_cache_service_cas_v1_compilation_caching_cas_proto_rawDes
 	"\x03Get\x12/.compilation_cache_service.cas.v1.CASGetRequest\x1a0.compilation_cache_service.cas.v1.CASGetResponse\"\x00\x12j\n" +
 	"\x03Put\x12/.compilation_cache_service.cas.v1.CASPutRequest\x1a0.compilation_cache_service.cas.v1.CASPutResponse\"\x00\x12m\n" +
 	"\x04Load\x120.compilation_cache_service.cas.v1.CASLoadRequest\x1a1.compilation_cache_service.cas.v1.CASLoadResponse\"\x00\x12m\n" +
-	"\x04Save\x120.compilation_cache_service.cas.v1.CASSaveRequest\x1a1.compilation_cache_service.cas.v1.CASSaveResponse\"\x00B\xaa\x02\n" +
-	"$com.compilation_cache_service.cas.v1B\x1aCompilationCachingCasProtoP\x01ZLgithub.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1;casv1\xa2\x02\x03CCX\xaa\x02\x1eCompilationCacheService.Cas.V1\xca\x02\x1eCompilationCacheService\\Cas\\V1\xe2\x02*CompilationCacheService\\Cas\\V1\\GPBMetadata\xea\x02 CompilationCacheService::Cas::V1b\x06proto3"
+	"\x04Save\x120.compilation_cache_service.cas.v1.CASSaveRequest\x1a1.compilation_cache_service.cas.v1.CASSaveResponse\"\x00B\x97\x01\n" +
+	"&com.apple.dt.compilation_cache_serviceB\x17CompilationCachingProtoP\x01ZLgithub.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1;casv1\xa2\x02\x03CCSb\x06proto3"
 
 var (
 	file_compilation_cache_service_cas_v1_compilation_caching_cas_proto_rawDescOnce sync.Once

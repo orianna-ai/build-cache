@@ -429,8 +429,8 @@ const file_compilation_cache_service_keyvalue_v1_compilation_caching_kv_proto_ra
 	"\n" +
 	"KeyValueDB\x12}\n" +
 	"\bGetValue\x126.compilation_cache_service.keyvalue.v1.GetValueRequest\x1a7.compilation_cache_service.keyvalue.v1.GetValueResponse\"\x00\x12}\n" +
-	"\bPutValue\x126.compilation_cache_service.keyvalue.v1.PutValueRequest\x1a7.compilation_cache_service.keyvalue.v1.PutValueResponse\"\x00B\xcc\x02\n" +
-	")com.compilation_cache_service.keyvalue.v1B\x19CompilationCachingKvProtoP\x01ZVgithub.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1;keyvaluev1\xa2\x02\x03CKX\xaa\x02#CompilationCacheService.Keyvalue.V1\xca\x02#CompilationCacheService\\Keyvalue\\V1\xe2\x02/CompilationCacheService\\Keyvalue\\V1\\GPBMetadata\xea\x02%CompilationCacheService::Keyvalue::V1b\x06proto3"
+	"\bPutValue\x126.compilation_cache_service.keyvalue.v1.PutValueRequest\x1a7.compilation_cache_service.keyvalue.v1.PutValueResponse\"\x00B\xa1\x01\n" +
+	"&com.apple.dt.compilation_cache_serviceB\x17CompilationCachingProtoP\x01ZVgithub.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1;keyvaluev1\xa2\x02\x03CCSb\x06proto3"
 
 var (
 	file_compilation_cache_service_keyvalue_v1_compilation_caching_kv_proto_rawDescOnce sync.Once
