@@ -277,9 +277,8 @@ func (c *casService) store(
 	header := encodeHeader(references, dataSize)
 
 	hasher := blake3.New()
-	hasher.Write(header)
 
-	if _, err := io.Copy(hasher, data); err != nil {
+	if _, err := io.Copy(hasher, io.MultiReader(bytes.NewReader(header), data)); err != nil {
 		return casId{}, err
 	}
 

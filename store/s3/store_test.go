@@ -39,12 +39,12 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	case http.MethodGet, http.MethodHead:
 		if !found {
 			writer.WriteHeader(http.StatusNotFound)
-			io.WriteString(writer, "<Error><Code>NoSuchKey</Code></Error>")
+			_, _ = io.WriteString(writer, "<Error><Code>NoSuchKey</Code></Error>")
 			return
 		}
 
 		writer.Header().Set("Content-Length", strconv.Itoa(len(object)))
-		writer.Write(object)
+		_, _ = writer.Write(object)
 	}
 }
 
