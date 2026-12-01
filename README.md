@@ -13,11 +13,12 @@ go install github.com/orianna-ai/build-cache@latest
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
 build-cache setup ccache
 build-cache setup gradle
+export EXPO_OVERRIDE_METRO_CONFIG="$(build-cache setup metro)"
 export SCCACHE_CONF="$(build-cache setup sccache)"
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
-Metro has no global config, so pass its config to each Metro command:
+Outside Expo, pass Metro its config with `--config`:
 
 ```sh
 npx react-native start --config "$(build-cache setup metro)"
