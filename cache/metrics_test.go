@@ -50,7 +50,7 @@ func TestMeasuredStore(t *testing.T) {
 	for _, scope := range data.ScopeMetrics {
 		for _, m := range scope.Metrics {
 			histogram, ok := m.Data.(metricdata.Histogram[float64])
-			if m.Name != "build_cache.store.duration" || !ok {
+			if m.Name != "build_cache.store.request.duration" || !ok {
 				continue
 			}
 

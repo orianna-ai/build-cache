@@ -16,7 +16,7 @@ import (
 
 var requestDuration metric.Float64Histogram
 
-var requestsActive metric.Int64UpDownCounter
+var activeRequests metric.Int64UpDownCounter
 
 func init() {
 	meter := otel.Meter("github.com/orianna-ai/build-cache/cache/llvm")
@@ -24,7 +24,7 @@ func init() {
 	var err error
 
 	requestDuration, err = meter.Float64Histogram(
-		"build_cache.request.duration",
+		"build_cache.llvm.request.duration",
 		metric.WithDescription("Time to answer a request from a build tool."),
 		metric.WithUnit("s"),
 	)
@@ -32,8 +32,8 @@ func init() {
 		panic(err)
 	}
 
-	requestsActive, err = meter.Int64UpDownCounter(
-		"build_cache.requests.active",
+	activeRequests, err = meter.Int64UpDownCounter(
+		"build_cache.llvm.active_requests",
 		metric.WithDescription("Requests from build tools being answered."),
 		metric.WithUnit("{request}"),
 	)
@@ -50,20 +50,18 @@ func measure(
 	info *grpc.UnaryServerInfo,
 	handler grpc.UnaryHandler,
 ) (any, error) {
-	protocol := attribute.String("build_cache.protocol", "llvm")
 	start := time.Now()
 
-	requestsActive.Add(ctx, 1, metric.WithAttributes(protocol))
+	activeRequests.Add(ctx, 1)
 
 	response, err := handler(ctx, request)
 
-	requestsActive.Add(ctx, -1, metric.WithAttributes(protocol))
+	activeRequests.Add(ctx, -1)
 
 	requestDuration.Record(
 		ctx,
 		time.Since(start).Seconds(),
 		metric.WithAttributes(
-			protocol,
 			attribute.String("build_cache.operation", path.Base(info.FullMethod)),
 			attribute.String("build_cache.outcome", outcome(response, err)),
 		),

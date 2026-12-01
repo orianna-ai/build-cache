@@ -19,7 +19,7 @@ func init() {
 	var err error
 
 	storeDuration, err = otel.Meter("github.com/orianna-ai/build-cache/cache").Float64Histogram(
-		"build_cache.store.duration",
+		"build_cache.store.request.duration",
 		metric.WithDescription("Time for the store to answer a request."),
 		metric.WithUnit("s"),
 	)

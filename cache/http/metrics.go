@@ -11,7 +11,7 @@ import (
 
 var requestDuration metric.Float64Histogram
 
-var requestsActive metric.Int64UpDownCounter
+var activeRequests metric.Int64UpDownCounter
 
 func init() {
 	meter := otel.Meter("github.com/orianna-ai/build-cache/cache/http")
@@ -19,7 +19,7 @@ func init() {
 	var err error
 
 	requestDuration, err = meter.Float64Histogram(
-		"build_cache.request.duration",
+		"build_cache.http.request.duration",
 		metric.WithDescription("Time to answer a request from a build tool."),
 		metric.WithUnit("s"),
 	)
@@ -27,8 +27,8 @@ func init() {
 		panic(err)
 	}
 
-	requestsActive, err = meter.Int64UpDownCounter(
-		"build_cache.requests.active",
+	activeRequests, err = meter.Int64UpDownCounter(
+		"build_cache.http.active_requests",
 		metric.WithDescription("Requests from build tools being answered."),
 		metric.WithUnit("{request}"),
 	)
@@ -40,19 +40,17 @@ func init() {
 // startRequest starts measuring a request for `operation`, and returns a function that records it
 // with its outcome: `hit`, `miss`, `ok` or `error`.
 func startRequest(ctx context.Context, operation string) func(outcome string) {
-	protocol := attribute.String("build_cache.protocol", "http")
 	start := time.Now()
 
-	requestsActive.Add(ctx, 1, metric.WithAttributes(protocol))
+	activeRequests.Add(ctx, 1)
 
 	return func(outcome string) {
-		requestsActive.Add(ctx, -1, metric.WithAttributes(protocol))
+		activeRequests.Add(ctx, -1)
 
 		requestDuration.Record(
 			ctx,
 			time.Since(start).Seconds(),
 			metric.WithAttributes(
-				protocol,
 				attribute.String("build_cache.operation", operation),
 				attribute.String("build_cache.outcome", outcome),
 			),
