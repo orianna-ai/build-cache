@@ -1,14 +1,13 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache and Gradle, backed by S3 or Cloudflare R2. It runs on
-the build machine and serves a bucket to each build tool in the protocol that tool speaks:
+A remote build cache for Xcode, Bazel, ccache and Gradle, backed by any S3-compatible store.
 
 | Tool | Protocol | Served on |
 |---|---|---|
 | Xcode | LLVM's compilation cache, over gRPC | `~/.build-cache/llvm.sock` |
 | Bazel, ccache, Gradle | HTTP cache | `127.0.0.1:12321` |
 
-## Quick start
+## Getting started
 
 ```sh
 go install github.com/orianna-ai/build-cache@latest
@@ -56,6 +55,30 @@ build-cache serve s3 \
 
 ## How it works
 
+build-cache runs on every build machine, next to the build, and talks to the bucket directly:
+
+```mermaid
+flowchart LR
+  subgraph machineA["build machine A"]
+    toolsA["Xcode, Bazel, ccache, Gradle"] <--> cacheA["build-cache"]
+  end
+  subgraph machineB["build machine B"]
+    toolsB["Xcode, Bazel, ccache, Gradle"] <--> cacheB["build-cache"]
+  end
+  cacheA <--> bucket[("S3-compatible bucket")]
+  cacheB <--> bucket
+```
+
+- **No cache server to run.** There's nothing to deploy, scale or keep up between the build machines
+  and the bucket, so adding build machines adds no load anywhere but the bucket.
+- **Builds talk to localhost.** Build tools reach the cache over a local socket and port, and only
+  build-cache holds the bucket's credentials, so a build never sees them.
+- **Every machine shares every result.** A compilation done on one machine is a cache hit on all
+  the others, and on the next run of the same machine.
+- **A miss is never an error.** On a miss the build does the work itself. If the bucket can't be
+  reached, build-cache answers with an error (`502 Bad Gateway` over HTTP, `ERROR` to Xcode) rather
+  than a wrong result.
+
 Every tool's entries go in the same bucket, each under its own keys:
 
 | Key | Entry |
@@ -64,16 +87,12 @@ Every tool's entries go in the same bucket, each under its own keys:
 | `llvm/kv/<hex key>` | The ids of the objects a compilation produced. |
 | `llvm/cas/<hex hash>` | An object, by the BLAKE3 hash LLVM identifies it with. |
 
-A miss is never an error, so a build does the work itself and carries on. If the bucket can't be
-reached, the HTTP cache answers `502 Bad Gateway` and the LLVM cache answers `ERROR`.
-
 LLVM objects are stored exactly as LLVM hashes them, so every object read back is checked against
-its id, and a corrupt one is an error rather than a wrong build.
+its id, and a corrupt one is an error rather than a wrong build. Connections to the bucket are
+capped, because a build makes thousands of requests at once, and on macOS a TLS handshake for each
+would exhaust the process's threads.
 
-Connections to the bucket are capped, because a build makes thousands of requests at once, and on
-macOS a TLS handshake for each would exhaust the process's threads.
-
-## Develop
+## Making changes
 
 ```sh
 go build ./...
