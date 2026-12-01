@@ -52,6 +52,9 @@ func setupAll(httpAddress string, llvmSocket string) (string, error) {
 		{"CCACHE_REMOTE_STORAGE", setupCcache(httpAddress)},
 		{"EXPO_OVERRIDE_METRO_CONFIG", metro},
 		{"SCCACHE_CONF", sccache},
+		{"TURBO_API", "http://" + httpAddress + "/turbo"},
+		{"TURBO_TEAM", "build-cache"},
+		{"TURBO_TOKEN", "build-cache"},
 		{"XCODE_XCCONFIG_FILE", xcode},
 	}
 
