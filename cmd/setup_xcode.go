@@ -33,10 +33,6 @@ func init() {
 	setupXcodeCmd.Flags().StringVar(&setupXcodeLLVMSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket the llvm cache is served on")
 }
 
-// setupXcode writes `~/.build-cache/xcode.xcconfig`, which turns on Xcode's compilation cache and
-// points its remote service at the LLVM cache on `llvmSocket`, replacing any it wrote before. It
-// also turns on detached and integrated key queries, so Xcode looks up many compilations at once
-// instead of one per build lane. It returns the xcconfig's path.
 func setupXcode(llvmSocket string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

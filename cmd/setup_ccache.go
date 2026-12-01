@@ -26,10 +26,8 @@ func init() {
 	setupCmd.AddCommand(setupCcacheCmd)
 }
 
-// setupCcache points ccache's remote storage at the HTTP cache on `httpAddress`, for every build the
-// current user runs. It sets `remote_storage` with `ccache --set-config`, so ccache writes the
-// setting to whichever configuration file it reads, which depends on the platform and on
-// `CCACHE_CONFIGPATH` and `CCACHE_DIR`. It replaces any `remote_storage` set before.
+// setupCcache sets ccache's `remote_storage` with `ccache --set-config`, because where ccache keeps
+// its configuration depends on the platform, `CCACHE_CONFIGPATH` and `CCACHE_DIR`.
 func setupCcache(ctx context.Context, httpAddress string) error {
 	remoteStorage := fmt.Sprintf("http://%s/ccache", httpAddress)
 
