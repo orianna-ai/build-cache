@@ -14,7 +14,7 @@ var setupGradleCmd = &cobra.Command{
 	Long:  "Point Gradle's remote build cache at the http cache, with an init script in the init.d directory of Gradle's user home.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		path, err := setupGradle(setupHTTPAddress)
+		path, err := setupGradle(httpAddress)
 		cobra.CheckErr(err)
 
 		cmd.Printf("wrote %s\n", path)

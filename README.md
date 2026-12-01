@@ -46,20 +46,15 @@ entries. `--max-connections` (256 by default) bounds the concurrent connections 
 Without a bound, a build's burst of requests opens a connection per request, and on macOS the TLS
 handshakes for thousands of them exhaust the process's threads.
 
-Every `serve` command also takes these flags, either of which can be set to an empty string to
-turn that cache off:
-
-| Flag | Default | |
-|---|---|---|
-| `--http-address` | `127.0.0.1:12321` | Address of the HTTP cache. |
-| `--llvm-socket` | `~/.build-cache/llvm.sock` | Unix socket of the LLVM cache. |
+`serve` always serves the HTTP cache on `127.0.0.1:12321` and the LLVM cache on the Unix socket
+`~/.build-cache/llvm.sock`. They're fixed, so `setup` always points build tools where `serve`
+serves.
 
 Run any command with `--help` for details.
 
 ## Set up build tools
 
-`build-cache setup` points a build tool at the cache, for every build the current user runs. Pass
-`--http-address` if the cache isn't served on the default address.
+`build-cache setup` points a build tool at the cache, for every build the current user runs.
 
 | Command | What it does |
 |---|---|

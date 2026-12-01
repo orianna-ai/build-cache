@@ -8,15 +8,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var setupXcodeLLVMSocket string
-
 var setupXcodeCmd = &cobra.Command{
 	Use:   "xcode",
 	Short: "Write an xcconfig that points Xcode's compilation cache at the llvm cache",
 	Long:  "Write an xcconfig that points Xcode's compilation cache at the llvm cache, to ~/.build-cache/xcode.xcconfig. Xcode has no global build settings, so builds only use it through XCODE_XCCONFIG_FILE or -xcconfig, or when another xcconfig includes it.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		path, err := setupXcode(setupXcodeLLVMSocket)
+		path, err := setupXcode(llvmSocket)
 		cobra.CheckErr(err)
 
 		cmd.Printf("wrote %s\n", path)
@@ -26,11 +24,6 @@ var setupXcodeCmd = &cobra.Command{
 
 func init() {
 	setupCmd.AddCommand(setupXcodeCmd)
-
-	home, err := os.UserHomeDir()
-	cobra.CheckErr(err)
-
-	setupXcodeCmd.Flags().StringVar(&setupXcodeLLVMSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket the llvm cache is served on")
 }
 
 func setupXcode(llvmSocket string) (string, error) {

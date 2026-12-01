@@ -15,7 +15,7 @@ var setupCcacheCmd = &cobra.Command{
 	Long:  "Point ccache's remote storage at the http cache, by setting remote_storage in ccache's configuration with ccache --set-config.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		err := setupCcache(cmd.Context(), setupHTTPAddress)
+		err := setupCcache(cmd.Context(), httpAddress)
 		cobra.CheckErr(err)
 
 		cmd.Println("set ccache's remote_storage")

@@ -4,8 +4,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var setupHTTPAddress string
-
 var setupCmd = &cobra.Command{
 	Use:   "setup",
 	Short: "Point build tools at the cache",
@@ -14,6 +12,4 @@ var setupCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(setupCmd)
-
-	setupCmd.PersistentFlags().StringVar(&setupHTTPAddress, "http-address", "127.0.0.1:12321", "address the http cache is served on")
 }
