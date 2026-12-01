@@ -1,0 +1,55 @@
+package cmd
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestSetupAll checks that every tool's file is written and that the printed shell code exports
+// each variable, except one that's already set, even when a path needs quoting.
+func TestSetupAll(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "it's home")
+	t.Setenv("HOME", home)
+	t.Setenv("GRADLE_USER_HOME", "")
+
+	exports, err := setupAll("127.0.0.1:12321", "/tmp/llvm.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, file := range []string{
+		filepath.Join(home, ".build-cache", "bazelrc"),
+		filepath.Join(home, ".build-cache", "metro.config.js"),
+		filepath.Join(home, ".build-cache", "sccache.toml"),
+		filepath.Join(home, ".build-cache", "xcode.xcconfig"),
+		filepath.Join(home, ".gradle", "init.d", "build-cache.gradle"),
+	} {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	script := exports + `printf '%s\n' "$CCACHE_REMOTE_STORAGE" "$EXPO_OVERRIDE_METRO_CONFIG" "$SCCACHE_CONF" "$XCODE_XCCONFIG_FILE"`
+
+	command := exec.Command("/bin/sh", "-c", script)
+	command.Env = []string{"XCODE_XCCONFIG_FILE=/custom.xcconfig"}
+
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("%v running\n%s", err, script)
+	}
+
+	want := []string{
+		"http://127.0.0.1:12321/ccache",
+		filepath.Join(home, ".build-cache", "metro.config.js"),
+		filepath.Join(home, ".build-cache", "sccache.toml"),
+		"/custom.xcconfig",
+	}
+
+	if got := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
