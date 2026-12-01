@@ -15,34 +15,18 @@ go install github.com/orianna-ai/build-cache@latest
 curl -fsSL "https://github.com/orianna-ai/build-cache/releases/latest/download/build-cache-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C /usr/local/bin build-cache
 ```
 
-Point your build tools at the cache, all at once or one at a time:
+Point your build tools at the cache, one at a time or all at once with `setup all`:
 
 ```sh
-# all
-eval "$(build-cache setup all)"
-
-# bazel
 eval "$(build-cache setup bazel)"
-
-# ccache
 eval "$(build-cache setup ccache)"
-
-# expo
-eval "$(build-cache setup metro)"
-
-# gradle
 eval "$(build-cache setup gradle)"
-
-# metro
 eval "$(build-cache setup metro)"
-npx react-native start --config ~/.build-cache/metro.config.js
-
-# sccache
 eval "$(build-cache setup sccache)"
-
-# xcode
 eval "$(build-cache setup xcode)"
 ```
+
+Outside Expo, pass Metro its config with `--config ~/.build-cache/metro.config.js`.
 
 Serve the build cache while you build:
 
