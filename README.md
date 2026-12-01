@@ -39,6 +39,7 @@ with `--help` for details.
 
 - `store`: the `Store` interface, and a package for each implementation: `memory` and `s3`.
 - `cache`: a package for each protocol: `http` and `llvm`. Each has a `Cache` that serves a `Store`.
+- `cmd`: the command line, with a subcommand for each store.
 - `api`: the LLVM compilation cache protocol.
 
 ## Use
