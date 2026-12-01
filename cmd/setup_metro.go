@@ -11,7 +11,7 @@ import (
 var setupMetroCmd = &cobra.Command{
 	Use:   "metro",
 	Short: "Write a Metro config that adds the http cache to a project's cache stores",
-	Long:  "Write a Metro config that loads the project's own Metro config and adds the http cache to its cache stores, to ~/.build-cache/metro.config.js. Metro has no global config, so builds only use it through --config.",
+	Long:  "Write a Metro config that loads the project's own Metro config and adds the http cache to its cache stores, to ~/.build-cache/metro.config.js. Metro has no global config, so builds only use it through --config, or EXPO_OVERRIDE_METRO_CONFIG with Expo.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		path, err := setupMetro(httpAddress)
@@ -51,14 +51,14 @@ class BuildCacheStore extends HttpStore {
   }
 }
 
-module.exports = async () => {
+module.exports = (async () => {
   const config = await loadConfig({ cwd: projectRoot });
 
   return {
     ...config,
     cacheStores: [...config.cacheStores, new BuildCacheStore({ endpoint: "http://%s/metro" })],
   };
-};
+})();
 `, httpAddress)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
