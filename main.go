@@ -67,7 +67,6 @@ func newCommand(home string) *cobra.Command {
 
 	command.AddCommand(
 		newMemoryCommand(options),
-		newR2Command(options),
 		newS3Command(options),
 	)
 

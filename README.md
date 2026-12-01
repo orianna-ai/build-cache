@@ -1,7 +1,7 @@
 # build-cache
 
-A remote build cache. It runs next to a build and serves a store, such as a Cloudflare R2 bucket,
-to each build tool in the protocol that tool speaks:
+A remote build cache. It runs next to a build and serves a store, such as an S3 or Cloudflare R2
+bucket, to each build tool in the protocol that tool speaks:
 
 - **Xcode**: LLVM's compilation cache (gRPC) on a Unix socket.
 - **ccache, Gradle and Bazel**: an HTTP cache (`GET`, `HEAD`, `PUT`, `DELETE`) on a local port.
@@ -14,19 +14,21 @@ go install github.com/orianna-ai/build-cache@latest
 
 ## Run
 
-Pick a store with a subcommand, and configure it with that subcommand's flags. R2 and S3
-credentials come from the standard AWS environment variables.
+Pick a store with a subcommand, and configure it with that subcommand's flags. S3 credentials
+come from the standard AWS environment variables. For Cloudflare R2, use the `s3` store with the
+account's endpoint and R2's `auto` region:
 
 ```sh
-AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... build-cache r2 \
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... build-cache s3 \
 	--bucket omni-cache \
+	--endpoint https://<account>.r2.cloudflarestorage.com \
+	--region auto \
 	--prefix orianna-ai/orianna
 ```
 
 | Command | Flags |
 |---|---|
 | `build-cache memory` | |
-| `build-cache r2` | `--bucket` (required), `--prefix`, `--account-id`, `--max-connections` |
 | `build-cache s3` | `--bucket` (required), `--prefix`, `--endpoint`, `--region`, `--max-connections` |
 
 Every command also takes `--http-address` (default `127.0.0.1:12321`) and `--llvm-socket` (default
@@ -35,7 +37,7 @@ with `--help` for details.
 
 ## Layout
 
-- `store`: the `Store` interface, and a package for each implementation: `memory`, `r2` and `s3`.
+- `store`: the `Store` interface, and a package for each implementation: `memory` and `s3`.
 - `cache`: a package for each protocol: `http` and `llvm`. Each has a `Cache` that serves a `Store`.
 - `api`: the LLVM compilation cache protocol.
 
