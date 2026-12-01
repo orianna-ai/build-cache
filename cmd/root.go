@@ -1,48 +1,43 @@
 package cmd
 
 import (
+	"context"
+	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
 
-// options are the flags that every store's command shares.
-type options struct {
-	HTTPAddress string
-	LLVMSocket  string
+var (
+	httpAddress string
+	llvmSocket  string
+)
+
+var rootCmd = &cobra.Command{
+	Use:          "build-cache",
+	Short:        "Serve a remote build cache to Xcode, ccache, Gradle and Bazel",
+	Long:         "Serve a remote build cache to Xcode, ccache, Gradle and Bazel. Choose a store with a subcommand, and configure it with that subcommand's flags.",
+	SilenceUsage: true,
 }
 
-// NewCommand constructs the `build-cache` command. A store is chosen by its subcommand, which takes
-// that store's configuration as its flags.
-func NewCommand(home string) *cobra.Command {
-	options := &options{}
+// Execute runs the command line until it finishes or the process is interrupted, and exits with a
+// non-zero status if it fails.
+func Execute() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := rootCmd.ExecuteContext(ctx)
+	stop()
 
-	command := &cobra.Command{
-		Use:          "build-cache",
-		Short:        "Serve a remote build cache to Xcode, ccache, Gradle and Bazel",
-		SilenceUsage: true,
+	if err != nil {
+		os.Exit(1)
 	}
+}
 
-	flags := command.PersistentFlags()
+func init() {
+	home, err := os.UserHomeDir()
+	cobra.CheckErr(err)
 
-	flags.StringVar(
-		&options.HTTPAddress,
-		"http-address",
-		"127.0.0.1:12321",
-		"address to serve the http cache on, or empty to not serve it",
-	)
-
-	flags.StringVar(
-		&options.LLVMSocket,
-		"llvm-socket",
-		filepath.Join(home, ".build-cache", "llvm.sock"),
-		"path of the unix socket to serve the llvm cache on, or empty to not serve it",
-	)
-
-	command.AddCommand(
-		newMemoryCommand(options),
-		newS3Command(options),
-	)
-
-	return command
+	rootCmd.PersistentFlags().StringVar(&httpAddress, "http-address", "127.0.0.1:12321", "address to serve the http cache on, or empty to not serve it")
+	rootCmd.PersistentFlags().StringVar(&llvmSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket to serve the llvm cache on, or empty to not serve it")
 }

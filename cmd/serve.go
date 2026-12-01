@@ -15,8 +15,9 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// serve serves `s` to every build tool in `options` until `ctx` is done.
-func serve(ctx context.Context, options *options, s store.Store) error {
+// serve serves `s` on the HTTP address and LLVM socket in the root command's flags, until `ctx` is
+// done.
+func serve(ctx context.Context, s store.Store) error {
 	logger, err := zap.NewProduction()
 	if err != nil {
 		return err
@@ -24,8 +25,8 @@ func serve(ctx context.Context, options *options, s store.Store) error {
 
 	group, ctx := errgroup.WithContext(ctx)
 
-	if options.HTTPAddress != "" {
-		listener, err := net.Listen("tcp", options.HTTPAddress)
+	if httpAddress != "" {
+		listener, err := net.Listen("tcp", httpAddress)
 		if err != nil {
 			return err
 		}
@@ -42,8 +43,8 @@ func serve(ctx context.Context, options *options, s store.Store) error {
 		})
 	}
 
-	if options.LLVMSocket != "" {
-		listener, err := listenUnix(options.LLVMSocket)
+	if llvmSocket != "" {
+		listener, err := listenUnix(llvmSocket)
 		if err != nil {
 			return err
 		}
