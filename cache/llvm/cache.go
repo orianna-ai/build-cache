@@ -4,14 +4,12 @@ import (
 	"context"
 	"math"
 	"net"
-	"path"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
-	"github.com/orianna-ai/build-cache/metrics"
 	"github.com/orianna-ai/build-cache/store"
 )
 
@@ -51,18 +49,4 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	}()
 
 	return server.Serve(listener)
-}
-
-func measure(
-	ctx context.Context,
-	request any,
-	info *grpc.UnaryServerInfo,
-	handler grpc.UnaryHandler,
-) (any, error) {
-	measurement := metrics.StartRequest(ctx, "llvm", path.Base(info.FullMethod))
-
-	response, err := handler(ctx, request)
-	measurement.End(ctx, outcome(response, err))
-
-	return response, err
 }

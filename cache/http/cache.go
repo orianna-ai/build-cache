@@ -14,7 +14,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/orianna-ai/build-cache/metrics"
 	"github.com/orianna-ai/build-cache/store"
 )
 
@@ -59,7 +58,7 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
-	measurement := metrics.StartRequest(request.Context(), "http", strings.ToLower(request.Method))
+	end := startRequest(request.Context(), strings.ToLower(request.Method))
 
 	var err error
 
@@ -82,19 +81,19 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	default:
 		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
-		measurement.End(request.Context(), metrics.Error)
+		end("error")
 		return
 	}
 
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		measurement.End(request.Context(), metrics.Miss)
+		end("miss")
 	case err != nil:
-		measurement.End(request.Context(), metrics.Error)
+		end("error")
 	case request.Method == http.MethodGet || request.Method == http.MethodHead:
-		measurement.End(request.Context(), metrics.Hit)
+		end("hit")
 	default:
-		measurement.End(request.Context(), metrics.OK)
+		end("ok")
 	}
 
 	if errors.Is(err, store.ErrNotFound) {
