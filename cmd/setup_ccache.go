@@ -6,7 +6,7 @@ import (
 	"github.com/orianna-ai/build-cache/setup"
 )
 
-var ccacheCmd = &cobra.Command{
+var setupCcacheCmd = &cobra.Command{
 	Use:   "ccache",
 	Short: "Point ccache's remote storage at the http cache",
 	Long:  "Point ccache's remote storage at the http cache, by setting remote_storage in ccache's configuration with ccache --set-config.",
@@ -20,5 +20,5 @@ var ccacheCmd = &cobra.Command{
 }
 
 func init() {
-	setupCmd.AddCommand(ccacheCmd)
+	setupCmd.AddCommand(setupCcacheCmd)
 }

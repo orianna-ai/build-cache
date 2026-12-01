@@ -6,7 +6,7 @@ import (
 	"github.com/orianna-ai/build-cache/setup"
 )
 
-var gradleCmd = &cobra.Command{
+var setupGradleCmd = &cobra.Command{
 	Use:   "gradle",
 	Short: "Point Gradle's remote build cache at the http cache",
 	Long:  "Point Gradle's remote build cache at the http cache, with an init script in the init.d directory of Gradle's user home.",
@@ -20,5 +20,5 @@ var gradleCmd = &cobra.Command{
 }
 
 func init() {
-	setupCmd.AddCommand(gradleCmd)
+	setupCmd.AddCommand(setupGradleCmd)
 }
