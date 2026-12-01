@@ -26,8 +26,6 @@ eval "$(build-cache setup sccache)"
 eval "$(build-cache setup xcode)"
 ```
 
-Outside Expo, pass Metro its config with `--config ~/.build-cache/metro.config.js`.
-
 Serve the build cache while you build:
 
 ```sh
