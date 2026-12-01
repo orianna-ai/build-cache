@@ -16,14 +16,15 @@ Or download a binary for macOS or Linux from
 [Releases](https://github.com/orianna-ai/build-cache/releases). Pushing a `v*` tag builds and
 publishes one with [GoReleaser](https://goreleaser.com).
 
-## Run
+## Serve
 
-Choose a store with a subcommand, and configure it with that subcommand's flags.
+`build-cache serve` serves a store to build tools. Choose the store with a subcommand, and
+configure it with that subcommand's flags.
 
 | Command | Store | Flags |
 |---|---|---|
-| `build-cache s3` | An S3 bucket, or a bucket in any service that speaks S3's API | `--bucket` (required), `--endpoint`, `--region`, `--prefix`, `--max-connections` |
-| `build-cache memory` | Memory, until the command stops; for trying it out | |
+| `build-cache serve s3` | An S3 bucket, or a bucket in any service that speaks S3's API | `--bucket` (required), `--endpoint`, `--region`, `--prefix`, `--max-connections` |
+| `build-cache serve memory` | Memory, until the command stops; for trying it out | |
 
 Credentials for `s3` come from the standard AWS configuration: `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY`, or a profile in `~/.aws`. For Cloudflare R2, use an R2 API token's
@@ -33,7 +34,7 @@ access key id and secret access key, the account's endpoint, and R2's `auto` reg
 export AWS_ACCESS_KEY_ID=...
 export AWS_SECRET_ACCESS_KEY=...
 
-build-cache s3 \
+build-cache serve s3 \
 	--bucket omni-cache \
 	--endpoint https://<account>.r2.cloudflarestorage.com \
 	--region auto \
@@ -45,8 +46,8 @@ entries. `--max-connections` (256 by default) bounds the concurrent connections 
 Without a bound, a build's burst of requests opens a connection per request, and on macOS the TLS
 handshakes for thousands of them exhaust the process's threads.
 
-Every command also takes these flags, either of which can be set to an empty string to turn that
-cache off:
+Every `serve` command also takes these flags, either of which can be set to an empty string to
+turn that cache off:
 
 | Flag | Default | |
 |---|---|---|
@@ -55,7 +56,17 @@ cache off:
 
 Run any command with `--help` for details.
 
-## Use
+## Set up build tools
+
+`build-cache setup` points a build tool at the cache, for every build the current user runs. Pass
+`--http-address` if the cache isn't served on the default address.
+
+| Command | What it does |
+|---|---|
+| `build-cache setup gradle` | Writes an init script to `~/.gradle/init.d` (or `$GRADLE_USER_HOME/init.d`) that points Gradle's remote build cache at the HTTP cache. |
+| `build-cache setup ccache` | Sets `remote_storage` with `ccache --set-config`, so ccache writes it to whichever configuration file it reads. |
+
+To configure a tool by hand instead, or for tools `setup` doesn't cover yet:
 
 **Xcode** (26 or later): set these build settings, for example in an `.xcconfig`:
 
@@ -65,13 +76,13 @@ COMPILATION_CACHE_ENABLE_PLUGIN = YES
 COMPILATION_CACHE_REMOTE_SERVICE_PATH = $(HOME)/.build-cache/llvm.sock
 ```
 
-**ccache**:
+**ccache**, which `setup ccache` does for you:
 
 ```sh
 export CCACHE_REMOTE_STORAGE="http://127.0.0.1:12321/ccache"
 ```
 
-**Gradle**, in `settings.gradle`:
+**Gradle**, which `setup gradle` does for you, in `settings.gradle`:
 
 ```groovy
 buildCache {
@@ -117,7 +128,8 @@ go generate ./api  # after changing the protos
 
 | Package | |
 |---|---|
-| `cmd` | The command line: a subcommand for each store. |
+| `cmd` | The command line: `serve`, with a subcommand for each store, and `setup`. |
+| `setup` | Points build tools at the cache. |
 | `cache` | `NewServer`, which serves a store on the HTTP address and LLVM socket. |
 | `cache/http`, `cache/llvm` | A `Cache` for each protocol. |
 | `store` | The `Store` interface. |

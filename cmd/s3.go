@@ -27,7 +27,7 @@ var s3Cmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(s3Cmd)
+	serveCmd.AddCommand(s3Cmd)
 
 	s3Cmd.Flags().StringVar(&s3Config.Bucket, "bucket", "", "name of the bucket")
 	s3Cmd.Flags().StringVar(&s3Config.Endpoint, "endpoint", "", "url of a service that speaks s3's api to use instead of aws")

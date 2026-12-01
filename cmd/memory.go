@@ -21,5 +21,5 @@ var memoryCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(memoryCmd)
+	serveCmd.AddCommand(memoryCmd)
 }
