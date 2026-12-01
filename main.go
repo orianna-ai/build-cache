@@ -1,33 +1,29 @@
-// Command build-cache is a remote build cache backed by an S3-compatible bucket. It runs next to a
-// build and serves the bucket to the build's tools in the protocol each one speaks: Xcode's
-// compilation cache over a Unix socket, and an HTTP cache for ccache, Gradle and Bazel.
-//
-// Credentials come from the standard AWS environment, such as `AWS_ACCESS_KEY_ID` and
-// `AWS_SECRET_ACCESS_KEY`.
+// Command build-cache is a remote build cache. It runs next to a build and serves a store to the
+// build's tools in the protocol each one speaks: LLVM's compilation cache for Xcode over a Unix
+// socket, and an HTTP cache for ccache, Gradle and Bazel.
 package main
 
 import (
 	"context"
 	"errors"
 	"flag"
-	"math"
+	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
-	"time"
 
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
-	"google.golang.org/grpc"
 
-	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
-	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
-	"github.com/orianna-ai/build-cache/httpcache"
-	"github.com/orianna-ai/build-cache/storage"
-	"github.com/orianna-ai/build-cache/xcode"
+	"github.com/orianna-ai/build-cache/cache"
+	"github.com/orianna-ai/build-cache/cache/http"
+	"github.com/orianna-ai/build-cache/cache/llvm"
+	"github.com/orianna-ai/build-cache/store"
+	"github.com/orianna-ai/build-cache/store/memory"
+	"github.com/orianna-ai/build-cache/store/r2"
+	"github.com/orianna-ai/build-cache/store/s3"
 )
 
 func main() {
@@ -39,25 +35,25 @@ func main() {
 	bucket := flag.String(
 		"bucket",
 		"",
-		"name of the bucket to store the cache in",
-	)
-
-	endpoint := flag.String(
-		"endpoint",
-		"",
-		"url of an S3-compatible service to use instead of AWS, such as Cloudflare R2",
+		"name of the r2 or s3 bucket to store the cache in",
 	)
 
 	httpAddress := flag.String(
 		"http_address",
 		"127.0.0.1:12321",
-		"address to serve the HTTP cache on, or empty to not serve it",
+		"address to serve the http cache on, or empty to not serve it",
+	)
+
+	llvmSocket := flag.String(
+		"llvm_socket",
+		filepath.Join(home, ".build-cache", "llvm.sock"),
+		"path of the unix socket to serve the llvm cache on, or empty to not serve it",
 	)
 
 	maxConnections := flag.Int(
 		"max_connections",
 		256,
-		"maximum number of concurrent connections to the storage service",
+		"maximum number of concurrent connections to the r2 or s3 bucket",
 	)
 
 	prefix := flag.String(
@@ -66,23 +62,31 @@ func main() {
 		"prefix of every key in the bucket, so several caches can share it",
 	)
 
-	region := flag.String(
-		"region",
-		"auto",
-		"region of the bucket",
+	r2AccountId := flag.String(
+		"r2_account_id",
+		"a5fd65c096720c242cfdc94b9deabeb1", // orianna
+		"cloudflare account id of the r2 bucket",
 	)
 
-	xcodeSocket := flag.String(
-		"xcode_socket",
-		filepath.Join(home, ".build-cache", "xcode.sock"),
-		"path to serve the Xcode compilation cache on, or empty to not serve it",
+	s3Endpoint := flag.String(
+		"s3_endpoint",
+		"",
+		"url of a service that speaks s3's api to use instead of aws",
+	)
+
+	s3Region := flag.String(
+		"s3_region",
+		"",
+		"region of the s3 bucket, or empty to use the environment's",
+	)
+
+	storeKind := flag.String(
+		"store",
+		"r2",
+		"where to store the cache: memory, r2 or s3",
 	)
 
 	flag.Parse()
-
-	if *bucket == "" {
-		panic("-bucket is required")
-	}
 
 	logger, err := zap.NewProduction()
 	if err != nil {
@@ -92,28 +96,77 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	client, err := storage.NewS3Client(ctx, *endpoint, *region, *maxConnections)
-	if err != nil {
-		panic(err)
+	var s store.Store
+
+	switch *storeKind {
+	case "memory":
+		s = &memory.Store{}
+
+	case "r2":
+		client, err := r2.NewClient(ctx, *r2AccountId, *maxConnections)
+		if err != nil {
+			panic(err)
+		}
+
+		s = &r2.Store{
+			Bucket: *bucket,
+			Client: client,
+			Prefix: *prefix,
+		}
+
+	case "s3":
+		client, err := s3.NewClient(ctx, *s3Endpoint, *s3Region, *maxConnections)
+		if err != nil {
+			panic(err)
+		}
+
+		s = &s3.Store{
+			Bucket: *bucket,
+			Client: client,
+			Prefix: *prefix,
+		}
+
+	default:
+		panic(fmt.Sprintf("%q is not a store", *storeKind))
 	}
 
-	store := &storage.S3{
-		Bucket: *bucket,
-		Client: client,
-		Prefix: *prefix,
+	if *storeKind != "memory" && *bucket == "" {
+		panic("-bucket is required")
+	}
+
+	caches := map[net.Listener]cache.Cache{}
+
+	if *httpAddress != "" {
+		listener, err := net.Listen("tcp", *httpAddress)
+		if err != nil {
+			panic(err)
+		}
+
+		caches[listener] = &http.Cache{
+			Logger: logger,
+			Store:  s,
+		}
+	}
+
+	if *llvmSocket != "" {
+		listener, err := listenUnix(*llvmSocket)
+		if err != nil {
+			panic(err)
+		}
+
+		caches[listener] = &llvm.Cache{
+			Logger: logger,
+			Store:  s,
+		}
 	}
 
 	group, ctx := errgroup.WithContext(ctx)
 
-	if *httpAddress != "" {
-		group.Go(func() error {
-			return serveHTTP(ctx, logger, store, *httpAddress)
-		})
-	}
+	for listener, cache := range caches {
+		logger.Info("serving cache", zap.Stringer("address", listener.Addr()))
 
-	if *xcodeSocket != "" {
 		group.Go(func() error {
-			return serveXcode(ctx, logger, store, *xcodeSocket)
+			return cache.Serve(ctx, listener)
 		})
 	}
 
@@ -122,82 +175,16 @@ func main() {
 	}
 }
 
-// serveHTTP serves the HTTP cache on `address` until `ctx` is done.
-func serveHTTP(
-	ctx context.Context,
-	logger *zap.Logger,
-	store storage.Storage,
-	address string,
-) error {
-	server := &http.Server{
-		Addr: address,
-		Handler: &httpcache.Handler{
-			Logger:  logger,
-			Storage: store,
-		},
-	}
-
-	go func() {
-		<-ctx.Done()
-
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		server.Shutdown(shutdownCtx)
-	}()
-
-	logger.Info("serving http cache", zap.String("address", address))
-
-	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-
-	return nil
-}
-
-// serveXcode serves the Xcode compilation cache on a Unix socket at `path` until `ctx` is done. A
-// socket left behind by a previous run would stop it from listening, so it's removed first.
-func serveXcode(
-	ctx context.Context,
-	logger *zap.Logger,
-	store storage.Storage,
-	path string,
-) error {
+// listenUnix listens on a Unix socket at `path`. A socket left behind by a previous run would stop
+// it from listening, so it's removed first.
+func listenUnix(path string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
 
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		return err
-	}
-
-	// Xcode sends small objects inline, and gRPC's default 4 MiB limit would reject a large one.
-	server := grpc.NewServer(
-		grpc.MaxRecvMsgSize(math.MaxInt32),
-		grpc.MaxSendMsgSize(math.MaxInt32),
-	)
-
-	casv1.RegisterCASDBServiceServer(server, &xcode.CAS{
-		Logger:  logger,
-		Storage: store,
-	})
-
-	keyvaluev1.RegisterKeyValueDBServer(server, &xcode.KeyValue{
-		Logger:  logger,
-		Storage: store,
-	})
-
-	go func() {
-		<-ctx.Done()
-		server.GracefulStop()
-	}()
-
-	logger.Info("serving xcode cache", zap.String("path", path))
-
-	return server.Serve(listener)
+	return net.Listen("unix", path)
 }

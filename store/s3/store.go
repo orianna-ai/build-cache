@@ -1,4 +1,4 @@
-package storage
+package s3
 
 import (
 	"context"
@@ -11,49 +11,57 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/orianna-ai/build-cache/store"
 )
 
-// S3 is a `Storage` backed by an S3-compatible bucket, such as Cloudflare R2. Every key is stored
-// under `Prefix`, so several repositories can share a bucket without sharing entries.
-type S3 struct {
+// Store is a `store.Store` backed by an S3 bucket, or a bucket in a service that speaks S3's API.
+// Every key is stored under `Prefix`, so several repositories can share a bucket without sharing
+// entries.
+type Store struct {
 	Bucket string
-	Client *s3.Client
+	Client *awss3.Client
 	Prefix string
 }
 
-// NewS3Client constructs an S3 client from the environment's AWS configuration. An `endpoint`
-// points it at an S3-compatible service instead of AWS.
+// NewClient constructs an S3 client from the environment's AWS configuration, such as
+// `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. An `endpoint` points it at a service that speaks
+// S3's API instead of at AWS, and an empty `region` leaves the environment's region.
 //
 // A build makes thousands of cache requests at once, and without a limit the client would open a
 // connection for each of them. On macOS every TLS handshake holds an OS thread while the Security
 // framework verifies the certificate, so a few thousand at once exhaust the process's threads and
 // the Go runtime aborts. `maxConnections` bounds the connections per host, and requests beyond it
 // wait for one to free up or share one over HTTP/2.
-func NewS3Client(
+func NewClient(
 	ctx context.Context,
 	endpoint string,
 	region string,
 	maxConnections int,
-) (*s3.Client, error) {
+) (*awss3.Client, error) {
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
 		transport.ForceAttemptHTTP2 = true
 		transport.MaxConnsPerHost = maxConnections
 		transport.MaxIdleConnsPerHost = maxConnections
 	})
 
-	cfg, err := config.LoadDefaultConfig(
-		ctx,
+	options := []func(*config.LoadOptions) error{
 		config.WithHTTPClient(httpClient),
-		config.WithRegion(region),
 		config.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
 		config.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
-	)
+	}
+
+	if region != "" {
+		options = append(options, config.WithRegion(region))
+	}
+
+	cfg, err := config.LoadDefaultConfig(ctx, options...)
 	if err != nil {
 		return nil, err
 	}
 
-	client := s3.NewFromConfig(cfg, func(options *s3.Options) {
+	client := awss3.NewFromConfig(cfg, func(options *awss3.Options) {
 		if endpoint != "" {
 			options.BaseEndpoint = aws.String(endpoint)
 			options.UsePathStyle = true
@@ -63,8 +71,8 @@ func NewS3Client(
 	return client, nil
 }
 
-func (s *S3) Delete(ctx context.Context, key string) error {
-	_, err := s.Client.DeleteObject(ctx, &s3.DeleteObjectInput{
+func (s *Store) Delete(ctx context.Context, key string) error {
+	_, err := s.Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
 		Bucket: aws.String(s.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
@@ -76,14 +84,14 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 	return err
 }
 
-func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	output, err := s.Client.GetObject(ctx, &s3.GetObjectInput{
+func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	output, err := s.Client.GetObject(ctx, &awss3.GetObjectInput{
 		Bucket: aws.String(s.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
 	if isNotFound(err) {
-		return nil, 0, ErrNotFound
+		return nil, 0, store.ErrNotFound
 	} else if err != nil {
 		return nil, 0, err
 	}
@@ -94,29 +102,29 @@ func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) 
 // Put streams `body` to the bucket. The SDK would otherwise read the whole body to sign its
 // SHA-256 before sending it, which a stream can't be rewound for, so the payload is sent unsigned.
 // TLS still protects it in transit.
-func (s *S3) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	_, err := s.Client.PutObject(
 		ctx,
-		&s3.PutObjectInput{
+		&awss3.PutObjectInput{
 			Body:          body,
 			Bucket:        aws.String(s.Bucket),
 			ContentLength: aws.Int64(size),
 			Key:           aws.String(s.key(key)),
 		},
-		s3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware),
+		awss3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware),
 	)
 
 	return err
 }
 
-func (s *S3) Stat(ctx context.Context, key string) (int64, error) {
-	output, err := s.Client.HeadObject(ctx, &s3.HeadObjectInput{
+func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
+	output, err := s.Client.HeadObject(ctx, &awss3.HeadObjectInput{
 		Bucket: aws.String(s.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
 	if isNotFound(err) {
-		return 0, ErrNotFound
+		return 0, store.ErrNotFound
 	} else if err != nil {
 		return 0, err
 	}
@@ -124,7 +132,7 @@ func (s *S3) Stat(ctx context.Context, key string) (int64, error) {
 	return aws.ToInt64(output.ContentLength), nil
 }
 
-func (s *S3) key(key string) string {
+func (s *Store) key(key string) string {
 	return path.Join(s.Prefix, key)
 }
 

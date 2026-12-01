@@ -1,49 +1,73 @@
-// Package httpcache serves a cache over plain HTTP: `GET` and `HEAD` read an entry, `PUT` writes
+// Package http serves a cache over plain HTTP: `GET` and `HEAD` read an entry, `PUT` writes
 // one, and `DELETE` removes one, with the request path as its key. That's the protocol of ccache's
-// `http` remote storage, Gradle's HTTP build cache and Bazel's HTTP remote cache, so one handler
+// `http` remote storage, Gradle's HTTP build cache and Bazel's HTTP remote cache, so one cache
 // serves all of them.
-package httpcache
+package http
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path"
 	"strconv"
+	"time"
 
 	"go.uber.org/zap"
 
-	"github.com/orianna-ai/build-cache/storage"
+	"github.com/orianna-ai/build-cache/store"
 )
 
-// Handler is an HTTP cache. A miss is a `404 Not Found`, which every client treats as a miss. A
-// storage error is a `502 Bad Gateway`, which clients report and then build without the cache.
-type Handler struct {
-	Logger  *zap.Logger
-	Storage storage.Storage
+// Cache is an HTTP cache. A miss is a `404 Not Found`, which every client treats as a miss. A store
+// error is a `502 Bad Gateway`, which clients report and then build without the cache.
+type Cache struct {
+	Logger *zap.Logger
+	Store  store.Store
 }
 
-func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+// Serve answers HTTP requests on `listener` until `ctx` is done, then waits up to 10 seconds for the
+// requests in flight to finish.
+func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
+	server := &http.Server{Handler: c}
+
+	go func() {
+		<-ctx.Done()
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		server.Shutdown(shutdownCtx)
+	}()
+
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+
+	return nil
+}
+
+func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
 	var err error
 
 	switch request.Method {
 	case http.MethodDelete:
-		err = h.Storage.Delete(request.Context(), key)
+		err = c.Store.Delete(request.Context(), key)
 
 	case http.MethodGet:
-		err = h.get(writer, request, key)
+		err = c.get(writer, request, key)
 
 	case http.MethodHead:
 		var size int64
-		if size, err = h.Storage.Stat(request.Context(), key); err == nil {
+		if size, err = c.Store.Stat(request.Context(), key); err == nil {
 			writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 		}
 
 	case http.MethodPut:
-		err = h.put(request, key)
+		err = c.put(request, key)
 
 	default:
 		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
@@ -51,10 +75,10 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		http.Error(writer, "not found", http.StatusNotFound)
 	} else if err != nil {
-		h.Logger.Warn(
+		c.Logger.Warn(
 			"failed to serve request",
 			zap.String("method", request.Method),
 			zap.String("key", key),
@@ -67,8 +91,8 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 // get streams the entry at `key` to the response. Once the first byte has been written the status
 // can't change, so an error after that is only logged and the client sees a short body.
-func (h *Handler) get(writer http.ResponseWriter, request *http.Request, key string) error {
-	body, size, err := h.Storage.Get(request.Context(), key)
+func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key string) error {
+	body, size, err := c.Store.Get(request.Context(), key)
 	if err != nil {
 		return err
 	}
@@ -78,15 +102,15 @@ func (h *Handler) get(writer http.ResponseWriter, request *http.Request, key str
 	writer.Header().Set("Content-Type", "application/octet-stream")
 
 	if _, err := io.Copy(writer, body); err != nil {
-		h.Logger.Warn("failed to send entry", zap.String("key", key), zap.Error(err))
+		c.Logger.Warn("failed to send entry", zap.String("key", key), zap.Error(err))
 	}
 
 	return nil
 }
 
-// put stores the request body at `key`. Storage needs to know an entry's size up front, so a body
+// put stores the request body at `key`. A store needs to know an entry's size up front, so a body
 // sent without a `Content-Length` is spooled to a temporary file first to find it.
-func (h *Handler) put(request *http.Request, key string) error {
+func (c *Cache) put(request *http.Request, key string) error {
 	body := request.Body
 	size := request.ContentLength
 
@@ -109,5 +133,5 @@ func (h *Handler) put(request *http.Request, key string) error {
 		body = file
 	}
 
-	return h.Storage.Put(request.Context(), key, body, size)
+	return c.Store.Put(request.Context(), key, body, size)
 }

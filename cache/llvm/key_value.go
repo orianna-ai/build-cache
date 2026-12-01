@@ -1,4 +1,4 @@
-package xcode
+package llvm
 
 import (
 	"bytes"
@@ -11,25 +11,23 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
-	"github.com/orianna-ai/build-cache/storage"
+	"github.com/orianna-ai/build-cache/store"
 )
 
-// KeyValue serves `KeyValueDB`, which maps the key of a compilation to the ids of the objects it
+// keyValueService serves `KeyValueDB`, which maps the key of a compilation to the ids of the objects it
 // produced. Xcode looks a compilation up here before it compiles, so a miss is the common case and
-// must be cheap: it's a single request to storage.
-type KeyValue struct {
+// must be cheap: it's a single request to the store.
+type keyValueService struct {
 	keyvaluev1.UnimplementedKeyValueDBServer
-
-	Logger  *zap.Logger
-	Storage storage.Storage
+	*Cache
 }
 
-func (k *KeyValue) GetValue(
+func (k *keyValueService) GetValue(
 	ctx context.Context,
 	request *keyvaluev1.GetValueRequest,
 ) (*keyvaluev1.GetValueResponse, error) {
 	value, err := k.get(ctx, request.GetKey())
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		return &keyvaluev1.GetValueResponse{Outcome: keyvaluev1.GetValueResponse_KEY_NOT_FOUND}, nil
 	} else if err != nil {
 		k.Logger.Warn("failed to get value", zap.Binary("key", request.GetKey()), zap.Error(err))
@@ -48,13 +46,13 @@ func (k *KeyValue) GetValue(
 	}, nil
 }
 
-func (k *KeyValue) PutValue(
+func (k *keyValueService) PutValue(
 	ctx context.Context,
 	request *keyvaluev1.PutValueRequest,
 ) (*keyvaluev1.PutValueResponse, error) {
 	value, err := proto.Marshal(request.GetValue())
 	if err == nil {
-		err = k.Storage.Put(ctx, valueKey(request.GetKey()), bytes.NewReader(value), int64(len(value)))
+		err = k.Store.Put(ctx, valueKey(request.GetKey()), bytes.NewReader(value), int64(len(value)))
 	}
 
 	if err != nil {
@@ -68,8 +66,8 @@ func (k *KeyValue) PutValue(
 	return &keyvaluev1.PutValueResponse{}, nil
 }
 
-func (k *KeyValue) get(ctx context.Context, key []byte) (*keyvaluev1.Value, error) {
-	body, _, err := k.Storage.Get(ctx, valueKey(key))
+func (k *keyValueService) get(ctx context.Context, key []byte) (*keyvaluev1.Value, error) {
+	body, _, err := k.Store.Get(ctx, valueKey(key))
 	if err != nil {
 		return nil, err
 	}
@@ -89,5 +87,5 @@ func (k *KeyValue) get(ctx context.Context, key []byte) (*keyvaluev1.Value, erro
 }
 
 func valueKey(key []byte) string {
-	return "xcode/kv/" + hex.EncodeToString(key)
+	return "llvm/kv/" + hex.EncodeToString(key)
 }

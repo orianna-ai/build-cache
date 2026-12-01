@@ -1,4 +1,4 @@
-package xcode
+package llvm
 
 import (
 	"context"
@@ -7,16 +7,18 @@ import (
 	"go.uber.org/zap"
 
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
-	"github.com/orianna-ai/build-cache/storage"
+	"github.com/orianna-ai/build-cache/store/memory"
 )
 
 // TestKeyValue checks that a key misses until a value is put, and then reads back that value.
 func TestKeyValue(t *testing.T) {
 	ctx := context.Background()
 
-	keyValue := &KeyValue{
-		Logger:  zap.NewNop(),
-		Storage: &storage.Memory{},
+	keyValue := &keyValueService{
+		Cache: &Cache{
+			Logger: zap.NewNop(),
+			Store:  &memory.Store{},
+		},
 	}
 
 	got, err := keyValue.GetValue(ctx, &keyvaluev1.GetValueRequest{Key: []byte("key")})

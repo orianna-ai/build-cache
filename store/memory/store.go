@@ -1,4 +1,4 @@
-package storage
+package memory
 
 import (
 	"bytes"
@@ -6,16 +6,18 @@ import (
 	"fmt"
 	"io"
 	"sync"
+
+	"github.com/orianna-ai/build-cache/store"
 )
 
-// Memory is a `Storage` that keeps its entries in memory. Nothing survives a restart, so it's for
-// tests and for trying the cache locally without a bucket.
-type Memory struct {
+// Store is a `store.Store` that keeps its entries in memory. Nothing survives a restart, so it's
+// for tests and for trying a cache locally without a bucket.
+type Store struct {
 	entries map[string][]byte
 	mutex   sync.RWMutex
 }
 
-func (m *Memory) Delete(ctx context.Context, key string) error {
+func (m *Store) Delete(ctx context.Context, key string) error {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
@@ -24,19 +26,19 @@ func (m *Memory) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-func (m *Memory) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 
 	entry, found := m.entries[key]
 	if !found {
-		return nil, 0, ErrNotFound
+		return nil, 0, store.ErrNotFound
 	}
 
 	return io.NopCloser(bytes.NewReader(entry)), int64(len(entry)), nil
 }
 
-func (m *Memory) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	entry, err := io.ReadAll(body)
 	if err != nil {
 		return err
@@ -58,13 +60,13 @@ func (m *Memory) Put(ctx context.Context, key string, body io.Reader, size int64
 	return nil
 }
 
-func (m *Memory) Stat(ctx context.Context, key string) (int64, error) {
+func (m *Store) Stat(ctx context.Context, key string) (int64, error) {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 
 	entry, found := m.entries[key]
 	if !found {
-		return 0, ErrNotFound
+		return 0, store.ErrNotFound
 	}
 
 	return int64(len(entry)), nil

@@ -1,7 +1,6 @@
-// Package storage is where the cache keeps its entries. Every protocol the cache speaks stores its
-// entries through a `Storage`, so the protocols never know whether they're backed by S3, R2 or
-// memory.
-package storage
+// Package store is where a cache keeps its entries. Every cache keeps its entries in a `Store`, so
+// a cache never knows whether it's backed by S3, R2 or memory.
+package store
 
 import (
 	"context"
@@ -11,12 +10,12 @@ import (
 
 // ErrNotFound is returned when a key has no entry. It's a cache miss, not a failure, so callers
 // must keep it apart from every other error: a miss means the build does the work itself, but an
-// error means the storage couldn't be reached.
+// error means the store couldn't be reached.
 var ErrNotFound = errors.New("not found")
 
-// Storage is a flat namespace of immutable entries. Entries are streamed in and out rather than
-// held in memory, because a single entry can be a large object file or archive.
-type Storage interface {
+// Store is a flat namespace of immutable entries. Entries are streamed in and out rather than held
+// in memory, because a single entry can be a large object file or archive.
+type Store interface {
 	// Delete removes the entry at `key`. Deleting a key with no entry is not an error.
 	Delete(ctx context.Context, key string) error
 

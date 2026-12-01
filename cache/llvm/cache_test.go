@@ -1,7 +1,8 @@
-package main
+package llvm
 
 import (
 	"context"
+	"net"
 	"path/filepath"
 	"testing"
 
@@ -11,18 +12,28 @@ import (
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
-	"github.com/orianna-ai/build-cache/storage"
+	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestServeXcode checks that both of Xcode's services answer on the socket, the way Xcode reaches
+// TestServe checks that both of Xcode's services answer on the socket, the way Xcode reaches
 // them.
-func TestServeXcode(t *testing.T) {
+func TestServe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	path := filepath.Join(t.TempDir(), "xcode.sock")
 
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cache := &Cache{
+		Logger: zap.NewNop(),
+		Store:  &memory.Store{},
+	}
+
 	done := make(chan error)
 	go func() {
-		done <- serveXcode(ctx, zap.NewNop(), &storage.Memory{}, path)
+		done <- cache.Serve(ctx, listener)
 	}()
 
 	t.Cleanup(func() {

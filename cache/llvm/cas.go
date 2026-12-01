@@ -1,4 +1,4 @@
-package xcode
+package llvm
 
 import (
 	"bytes"
@@ -9,42 +9,64 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/zeebo/blake3"
 	"go.uber.org/zap"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
-	"github.com/orianna-ai/build-cache/storage"
+	"github.com/orianna-ai/build-cache/store"
 )
 
-// CAS serves `CASDBService`, the store of compilation outputs. An object is a blob of data and the
-// ids of the objects it references, and its id is the hash of both, so Xcode can verify what it
-// reads and the same output is only ever stored once.
+// hashSize is the size of a BLAKE3 hash, which is what LLVM's CAS identifies objects by.
+const hashSize = 32
+
+// idPrefix starts the string form of an id, which is how LLVM writes one: `llvmcas://<hex>`.
+const idPrefix = "llvmcas://"
+
+// casId identifies an object in the CAS by the BLAKE3 hash of its contents.
+type casId [hashSize]byte
+
+// parseId reads an id in either of the forms clients send: the raw hash, or its `llvmcas://<hex>`
+// string form.
+func parseId(value []byte) (casId, error) {
+	if len(value) == hashSize {
+		return casId(value), nil
+	}
+
+	hash, err := hex.DecodeString(strings.TrimPrefix(string(value), idPrefix))
+	if err != nil || len(hash) != hashSize {
+		return casId{}, fmt.Errorf("%q is not a CAS id", value)
+	}
+
+	return casId(hash), nil
+}
+
+func (i casId) String() string {
+	return idPrefix + hex.EncodeToString(i[:])
+}
+
+// casService serves `CASDBService`, the store of compilation outputs. An object is a blob of data
+// and the ids of the objects it references, and its id is the hash of both, so Xcode can verify
+// what it reads and the same output is only ever stored once.
 //
 // An object is stored exactly the way LLVM hashes it: the number of references, each reference's
 // hash, the size of the data, and then the data, with every number a little-endian `uint64`. Its
 // id is the BLAKE3 hash of what's stored, so every object is checked against its id as it's read
 // back, and a corrupt one is an error rather than a wrong compilation.
-type CAS struct {
+type casService struct {
 	casv1.UnimplementedCASDBServiceServer
-
-	Logger  *zap.Logger
-	Storage storage.Storage
-
-	// TempDir is where objects are written when Xcode asks for them on disk rather than inline. Xcode
-	// moves the files it's given, so it must be on the same volume as Xcode's own cache. The default
-	// is `os.TempDir`.
-	TempDir string
+	*Cache
 }
 
-func (c *CAS) Get(ctx context.Context, request *casv1.CASGetRequest) (*casv1.CASGetResponse, error) {
+func (c *casService) Get(ctx context.Context, request *casv1.CASGetRequest) (*casv1.CASGetResponse, error) {
 	id, err := parseId(request.GetCasId().GetId())
 	if err != nil {
 		return casGetError(err), nil
 	}
 
 	references, blob, err := c.load(ctx, id, request.GetWriteToDisk())
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		return &casv1.CASGetResponse{Outcome: casv1.CASGetResponse_OBJECT_NOT_FOUND}, nil
 	} else if err != nil {
 		c.Logger.Warn("failed to get object", zap.Stringer("id", id), zap.Error(err))
@@ -66,14 +88,14 @@ func (c *CAS) Get(ctx context.Context, request *casv1.CASGetRequest) (*casv1.CAS
 	}, nil
 }
 
-func (c *CAS) Load(ctx context.Context, request *casv1.CASLoadRequest) (*casv1.CASLoadResponse, error) {
+func (c *casService) Load(ctx context.Context, request *casv1.CASLoadRequest) (*casv1.CASLoadResponse, error) {
 	id, err := parseId(request.GetCasId().GetId())
 	if err != nil {
 		return casLoadError(err), nil
 	}
 
 	_, blob, err := c.load(ctx, id, request.GetWriteToDisk())
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		return &casv1.CASLoadResponse{Outcome: casv1.CASLoadResponse_OBJECT_NOT_FOUND}, nil
 	} else if err != nil {
 		c.Logger.Warn("failed to load object", zap.Stringer("id", id), zap.Error(err))
@@ -86,7 +108,7 @@ func (c *CAS) Load(ctx context.Context, request *casv1.CASLoadRequest) (*casv1.C
 	}, nil
 }
 
-func (c *CAS) Put(ctx context.Context, request *casv1.CASPutRequest) (*casv1.CASPutResponse, error) {
+func (c *casService) Put(ctx context.Context, request *casv1.CASPutRequest) (*casv1.CASPutResponse, error) {
 	references := []casId{}
 
 	for _, reference := range request.GetData().GetReferences() {
@@ -109,7 +131,7 @@ func (c *CAS) Put(ctx context.Context, request *casv1.CASPutRequest) (*casv1.CAS
 	}, nil
 }
 
-func (c *CAS) Save(ctx context.Context, request *casv1.CASSaveRequest) (*casv1.CASSaveResponse, error) {
+func (c *casService) Save(ctx context.Context, request *casv1.CASSaveRequest) (*casv1.CASSaveResponse, error) {
 	id, err := c.store(ctx, nil, request.GetData().GetBlob())
 	if err != nil {
 		c.Logger.Warn("failed to save object", zap.Error(err))
@@ -123,12 +145,12 @@ func (c *CAS) Save(ctx context.Context, request *casv1.CASSaveRequest) (*casv1.C
 
 // load reads the object with an `id` and returns its references and its data. The data is
 // returned inline, or in a temporary file if `writeToDisk`.
-func (c *CAS) load(
+func (c *casService) load(
 	ctx context.Context,
 	id casId,
 	writeToDisk bool,
 ) ([]casId, *casv1.CASBytes, error) {
-	body, size, err := c.Storage.Get(ctx, objectKey(id))
+	body, size, err := c.Store.Get(ctx, objectKey(id))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -177,7 +199,7 @@ func (c *CAS) load(
 }
 
 // read reads `size` bytes of data inline, or into a temporary file if `writeToDisk`.
-func (c *CAS) read(reader io.Reader, size int64, writeToDisk bool) (*casv1.CASBytes, error) {
+func (c *casService) read(reader io.Reader, size int64, writeToDisk bool) (*casv1.CASBytes, error) {
 	if !writeToDisk {
 		data := make([]byte, size)
 		if _, err := io.ReadFull(reader, data); err != nil {
@@ -208,7 +230,7 @@ func (c *CAS) read(reader io.Reader, size int64, writeToDisk bool) (*casv1.CASBy
 // store writes an object with `references` and the data in `blob`, and returns its id. The data is
 // streamed from its file if Xcode sent a path rather than the bytes, which it's read twice for:
 // once to hash it, because the id is the key it's stored under, and once to store it.
-func (c *CAS) store(
+func (c *casService) store(
 	ctx context.Context,
 	references []casId,
 	blob *casv1.CASBytes,
@@ -255,7 +277,7 @@ func (c *CAS) store(
 
 	id := casId(hasher.Sum(nil))
 
-	err := c.Storage.Put(
+	err := c.Store.Put(
 		ctx,
 		objectKey(id),
 		io.MultiReader(bytes.NewReader(header), io.LimitReader(data, dataSize)),
@@ -286,7 +308,7 @@ func headerSize(references int) int64 {
 }
 
 func objectKey(id casId) string {
-	return "xcode/cas/" + hex.EncodeToString(id[:])
+	return "llvm/cas/" + hex.EncodeToString(id[:])
 }
 
 func casGetError(err error) *casv1.CASGetResponse {

@@ -1,4 +1,4 @@
-package storage
+package s3
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/orianna-ai/build-cache/store"
 )
 
 // fakeS3 is just enough of S3's path-style API to store, read and delete objects.
@@ -46,7 +48,7 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 }
 
-func newFakeS3(t *testing.T) (*S3, *fakeS3) {
+func newFakeS3(t *testing.T) (*Store, *fakeS3) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "access-key-id")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret-access-key")
 
@@ -55,37 +57,37 @@ func newFakeS3(t *testing.T) (*S3, *fakeS3) {
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 
-	client, err := NewS3Client(context.Background(), server.URL, "auto", 4)
+	client, err := NewClient(context.Background(), server.URL, "auto", 4)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	store := &S3{
+	s := &Store{
 		Bucket: "bucket",
 		Client: client,
 		Prefix: "owner/name",
 	}
 
-	return store, fake
+	return s, fake
 }
 
-// TestS3 checks that entries round-trip through S3 under the prefix, and that a missing entry is
+// TestStore checks that entries round-trip through S3 under the prefix, and that a missing entry is
 // `ErrNotFound` rather than an error.
-func TestS3(t *testing.T) {
+func TestStore(t *testing.T) {
 	ctx := context.Background()
-	store, fake := newFakeS3(t)
+	s, fake := newFakeS3(t)
 
-	if _, _, err := store.Get(ctx, "key"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("got %v from get, want ErrNotFound", err)
+	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v from get, want store.ErrNotFound", err)
 	}
 
-	if _, err := store.Stat(ctx, "key"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("got %v from stat, want ErrNotFound", err)
+	if _, err := s.Stat(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v from stat, want store.ErrNotFound", err)
 	}
 
 	// A plain reader can't be rewound, so this only works if the payload isn't signed.
 	body := io.MultiReader(strings.NewReader("hello "), strings.NewReader("world"))
-	if err := store.Put(ctx, "key", body, 11); err != nil {
+	if err := s.Put(ctx, "key", body, 11); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,7 +95,7 @@ func TestS3(t *testing.T) {
 		t.Fatalf("got objects %v, want /bucket/owner/name/key", fake.objects)
 	}
 
-	size, err := store.Stat(ctx, "key")
+	size, err := s.Stat(ctx, "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +104,7 @@ func TestS3(t *testing.T) {
 		t.Fatalf("got size %d, want 11", size)
 	}
 
-	reader, size, err := store.Get(ctx, "key")
+	reader, size, err := s.Get(ctx, "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,19 +119,19 @@ func TestS3(t *testing.T) {
 		t.Fatalf("got %q (%d bytes), want %q", data, size, "hello world")
 	}
 
-	if err := store.Delete(ctx, "key"); err != nil {
+	if err := s.Delete(ctx, "key"); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := store.Get(ctx, "key"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("got %v from get after delete, want ErrNotFound", err)
+	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v from get after delete, want store.ErrNotFound", err)
 	}
 }
 
-// TestNewS3ClientCapsConnectionsPerHost checks that the client's transport bounds its connections,
+// TestNewClientCapsConnectionsPerHost checks that the client's transport bounds its connections,
 // which is what keeps a burst of requests from exhausting the process's threads on macOS.
-func TestNewS3ClientCapsConnectionsPerHost(t *testing.T) {
-	client, err := NewS3Client(context.Background(), "https://example.com", "auto", 7)
+func TestNewClientCapsConnectionsPerHost(t *testing.T) {
+	client, err := NewClient(context.Background(), "https://example.com", "auto", 7)
 	if err != nil {
 		t.Fatal(err)
 	}

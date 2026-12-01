@@ -1,4 +1,4 @@
-package xcode
+package llvm
 
 import (
 	"bytes"
@@ -15,14 +15,16 @@ import (
 	"go.uber.org/zap"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
-	"github.com/orianna-ai/build-cache/storage"
+	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-func newCAS(t *testing.T) *CAS {
-	return &CAS{
-		Logger:  zap.NewNop(),
-		Storage: &storage.Memory{},
-		TempDir: t.TempDir(),
+func newCAS(t *testing.T) *casService {
+	return &casService{
+		Cache: &Cache{
+			Logger:  zap.NewNop(),
+			Store:   &memory.Store{},
+			TempDir: t.TempDir(),
+		},
 	}
 }
 
@@ -274,7 +276,7 @@ func TestCASCorrupt(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			reader, _, err := cas.Storage.Get(ctx, objectKey(id))
+			reader, _, err := cas.Store.Get(ctx, objectKey(id))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -285,7 +287,7 @@ func TestCASCorrupt(t *testing.T) {
 			}
 
 			corrupted := test.corrupt(stored)
-			if err := cas.Storage.Put(ctx, objectKey(id), bytes.NewReader(corrupted), int64(len(corrupted))); err != nil {
+			if err := cas.Store.Put(ctx, objectKey(id), bytes.NewReader(corrupted), int64(len(corrupted))); err != nil {
 				t.Fatal(err)
 			}
 

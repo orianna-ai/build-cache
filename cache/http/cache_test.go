@@ -1,4 +1,4 @@
-package httpcache
+package http
 
 import (
 	"io"
@@ -9,14 +9,14 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/orianna-ai/build-cache/storage"
+	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestHandler runs the requests a ccache or Gradle build makes, in order, against one cache.
-func TestHandler(t *testing.T) {
-	server := httptest.NewServer(&Handler{
-		Logger:  zap.NewNop(),
-		Storage: &storage.Memory{},
+// TestCache runs the requests a ccache or Gradle build makes, in order, against one cache.
+func TestCache(t *testing.T) {
+	server := httptest.NewServer(&Cache{
+		Logger: zap.NewNop(),
+		Store:  &memory.Store{},
 	})
 	defer server.Close()
 
