@@ -79,17 +79,6 @@ go test ./...
 go generate ./api  # after changing the protos
 ```
 
-Pushing a `v*` tag releases binaries with [GoReleaser](https://goreleaser.com).
-
-| Package | |
-|---|---|
-| `cmd` | The command line: `serve` and `setup`. |
-| `cache` | `NewServer`, which serves a store on the HTTP address and LLVM socket. |
-| `cache/http`, `cache/llvm` | A `Cache` for each protocol. |
-| `store` | The `Store` interface. |
-| `store/memory`, `store/s3` | A `Store` for each place entries can be kept. |
-| `api` | LLVM's compilation cache protocol, and the Go generated from it. |
-
-The protos in `api/` are copied, with a `go_package` option added, from
-[`swiftlang/llvm-project`](https://github.com/swiftlang/llvm-project/tree/next/llvm/lib/RemoteCachingService/RemoteCacheProto)
-(Apache-2.0 WITH LLVM-exception).
+To release, push a `vX.Y.Z` tag on `main`. The release workflow builds macOS and Linux binaries with
+[GoReleaser](https://goreleaser.com) and publishes them on
+[Releases](https://github.com/orianna-ai/build-cache/releases).
