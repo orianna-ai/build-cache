@@ -17,8 +17,7 @@ var setupXcodeCmd = &cobra.Command{
 		path, err := setupXcode(llvmSocket)
 		cobra.CheckErr(err)
 
-		cmd.Printf("wrote %s\n", path)
-		cmd.Printf("build with XCODE_XCCONFIG_FILE=%s, or #include it from your xcconfig\n", path)
+		fmt.Fprintln(cmd.OutOrStdout(), path)
 	},
 }
 

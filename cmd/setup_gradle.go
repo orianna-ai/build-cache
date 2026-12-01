@@ -17,7 +17,7 @@ var setupGradleCmd = &cobra.Command{
 		path, err := setupGradle(httpAddress)
 		cobra.CheckErr(err)
 
-		cmd.Printf("wrote %s\n", path)
+		fmt.Fprintln(cmd.OutOrStdout(), path)
 	},
 }
 
