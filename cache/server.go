@@ -18,68 +18,89 @@ import (
 // Server serves a store to every build tool it has an address for, each in the protocol that tool
 // speaks.
 type Server struct {
-	// HTTPAddress is the TCP address to serve the HTTP cache on, for ccache, Gradle and Bazel. If
-	// it's empty, the HTTP cache isn't served.
-	HTTPAddress string
+	httpCache    *http.Cache
+	httpListener net.Listener
+	llvmCache    *llvm.Cache
+	llvmListener net.Listener
+	logger       *zap.Logger
+}
 
-	// LLVMSocket is the path of the Unix socket to serve the LLVM cache on, for Xcode. A socket left
-	// behind at the path by a previous run is replaced. If it's empty, the LLVM cache isn't served.
-	LLVMSocket string
+// NewServer constructs a server for `store`, and listens on the HTTP address and LLVM socket in
+// `config` so that an address in use or a bad socket path fails before anything is served. The
+// `logger` logs which caches are served, and requests that fail for any reason other than a miss.
+func NewServer(config Config, logger *zap.Logger, store store.Store) (*Server, error) {
+	server := &Server{logger: logger}
 
-	// Logger logs which caches are served, and requests that fail for any reason other than a miss.
-	Logger *zap.Logger
+	if config.HTTPAddress != "" {
+		listener, err := net.Listen("tcp", config.HTTPAddress)
+		if err != nil {
+			return nil, err
+		}
 
-	// Store is where every cache keeps its entries.
-	Store store.Store
+		server.httpListener = listener
+		server.httpCache = &http.Cache{
+			Logger: logger,
+			Store:  store,
+		}
+	}
+
+	if config.LLVMSocket != "" {
+		if err := os.MkdirAll(filepath.Dir(config.LLVMSocket), 0o700); err != nil {
+			server.close()
+			return nil, err
+		}
+
+		if err := os.Remove(config.LLVMSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+			server.close()
+			return nil, err
+		}
+
+		listener, err := net.Listen("unix", config.LLVMSocket)
+		if err != nil {
+			server.close()
+			return nil, err
+		}
+
+		server.llvmListener = listener
+		server.llvmCache = &llvm.Cache{
+			Logger: logger,
+			Store:  store,
+		}
+	}
+
+	return server, nil
 }
 
 // Serve serves the caches until `ctx` is done or one of them fails.
 func (s *Server) Serve(ctx context.Context) error {
 	group, ctx := errgroup.WithContext(ctx)
 
-	if s.HTTPAddress != "" {
-		listener, err := net.Listen("tcp", s.HTTPAddress)
-		if err != nil {
-			return err
-		}
-
-		httpCache := &http.Cache{
-			Logger: s.Logger,
-			Store:  s.Store,
-		}
-
-		s.Logger.Info("serving http cache", zap.Stringer("address", listener.Addr()))
+	if s.httpCache != nil {
+		s.logger.Info("serving http cache", zap.Stringer("address", s.httpListener.Addr()))
 
 		group.Go(func() error {
-			return httpCache.Serve(ctx, listener)
+			return s.httpCache.Serve(ctx, s.httpListener)
 		})
 	}
 
-	if s.LLVMSocket != "" {
-		if err := os.MkdirAll(filepath.Dir(s.LLVMSocket), 0o700); err != nil {
-			return err
-		}
-
-		if err := os.Remove(s.LLVMSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-
-		listener, err := net.Listen("unix", s.LLVMSocket)
-		if err != nil {
-			return err
-		}
-
-		llvmCache := &llvm.Cache{
-			Logger: s.Logger,
-			Store:  s.Store,
-		}
-
-		s.Logger.Info("serving llvm cache", zap.Stringer("address", listener.Addr()))
+	if s.llvmCache != nil {
+		s.logger.Info("serving llvm cache", zap.Stringer("address", s.llvmListener.Addr()))
 
 		group.Go(func() error {
-			return llvmCache.Serve(ctx, listener)
+			return s.llvmCache.Serve(ctx, s.llvmListener)
 		})
 	}
 
 	return group.Wait()
+}
+
+// close closes the server's listeners, for a server that won't be served.
+func (s *Server) close() {
+	if s.httpListener != nil {
+		s.httpListener.Close()
+	}
+
+	if s.llvmListener != nil {
+		s.llvmListener.Close()
+	}
 }

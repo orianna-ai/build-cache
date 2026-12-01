@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"go.uber.org/zap"
 
@@ -15,7 +14,8 @@ import (
 )
 
 // TestServer checks that a server replaces a socket left behind by a previous run, and that it
-// serves its store over HTTP until it's stopped.
+// serves its store over HTTP until it's stopped. It listens before it serves, so a request needn't
+// wait for it to start.
 func TestServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	socket := filepath.Join(t.TempDir(), "llvm", "llvm.sock")
@@ -28,13 +28,18 @@ func TestServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server := &Server{
-		HTTPAddress: "127.0.0.1:12399",
+	config := Config{
+		HTTPAddress: "127.0.0.1:0",
 		LLVMSocket:  socket,
-		Logger:      zap.NewNop(),
-		Store: memory.NewStore(memory.Config{
-			Entries: map[string][]byte{"http/key": []byte("hello")},
-		}),
+	}
+
+	store := memory.NewStore(memory.Config{
+		Entries: map[string][]byte{"http/key": []byte("hello")},
+	})
+
+	server, err := NewServer(config, zap.NewNop(), store)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	done := make(chan error)
@@ -42,17 +47,7 @@ func TestServer(t *testing.T) {
 		done <- server.Serve(ctx)
 	}()
 
-	var response *http.Response
-	var err error
-
-	for range 100 {
-		if response, err = http.Get("http://127.0.0.1:12399/key"); err == nil {
-			break
-		}
-
-		time.Sleep(10 * time.Millisecond)
-	}
-
+	response, err := http.Get("http://" + server.httpListener.Addr().String() + "/key")
 	if err != nil {
 		t.Fatal(err)
 	}
