@@ -1,7 +1,7 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache, sccache, Gradle and Metro, backed by any
-S3-compatible store.
+A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro and Turborepo, backed by
+any S3-compatible store.
 
 ## Getting started
 
@@ -35,6 +35,9 @@ npx react-native start --config "$(build-cache setup metro)"
 
 # sccache
 export SCCACHE_CONF="$(build-cache setup sccache)"
+
+# turborepo
+export TURBO_API=http://127.0.0.1:12321/turbo TURBO_TEAM=build-cache TURBO_TOKEN=build-cache
 
 # xcode
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"

@@ -12,7 +12,7 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestCache runs the requests a ccache or Gradle build makes, in order, against one cache.
+// TestCache runs the requests a ccache, Gradle or Turborepo build makes, in order, against one cache.
 func TestCache(t *testing.T) {
 	server := httptest.NewServer(&Cache{
 		Logger: zap.NewNop(),
@@ -39,6 +39,7 @@ func TestCache(t *testing.T) {
 		{name: "delete", method: http.MethodDelete, path: "/cache/ab/cdef", wantStatus: http.StatusOK},
 		{name: "deleted", method: http.MethodGet, path: "/cache/ab/cdef", wantStatus: http.StatusNotFound},
 		{name: "post", method: http.MethodPost, path: "/cache/ab/cdef", wantStatus: http.StatusMethodNotAllowed},
+		{name: "turborepo status", method: http.MethodGet, path: "/turbo/v8/artifacts/status", wantStatus: http.StatusOK, wantBody: `{"status":"enabled"}`},
 	}
 
 	for _, test := range tests {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -18,7 +19,8 @@ import (
 
 // Cache is an HTTP cache: `GET` and `HEAD` read an entry, `PUT` writes one, and `DELETE` removes
 // one, with the request path as its key. That's the protocol of ccache's `http` remote storage,
-// Gradle's HTTP build cache and Bazel's HTTP remote cache, so one cache serves all of them. A miss
+// Gradle's HTTP build cache, Bazel's HTTP remote cache and Turborepo's remote cache, so one cache
+// serves all of them. A miss
 // is a `404 Not Found`, which every client treats as a miss. A store error is a `502 Bad Gateway`,
 // which clients report and then build without the cache.
 type Cache struct {
@@ -53,8 +55,15 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
-// writes it, and `DELETE` removes it.
+// writes it, and `DELETE` removes it. A `GET` of Turborepo's `/v8/artifacts/status` reports remote
+// caching as enabled, which Turborepo otherwise warns is unavailable.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/v8/artifacts/status") {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"status":"enabled"}`)
+		return
+	}
+
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
 	var err error
