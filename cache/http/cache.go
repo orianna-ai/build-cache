@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -57,6 +58,8 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
+	end := startRequest(request.Context(), strings.ToLower(request.Method))
+
 	var err error
 
 	switch request.Method {
@@ -78,7 +81,19 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	default:
 		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
+		end("error")
 		return
+	}
+
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		end("miss")
+	case err != nil:
+		end("error")
+	case request.Method == http.MethodGet || request.Method == http.MethodHead:
+		end("hit")
+	default:
+		end("ok")
 	}
 
 	if errors.Is(err, store.ErrNotFound) {

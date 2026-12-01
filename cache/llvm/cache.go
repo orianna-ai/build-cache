@@ -37,6 +37,7 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),
+		grpc.UnaryInterceptor(measure),
 	)
 
 	casv1.RegisterCASDBServiceServer(server, &casService{Cache: c})
