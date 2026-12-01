@@ -11,10 +11,21 @@ import (
 )
 
 // Store is a `store.Store` that keeps its entries in memory. Nothing survives a restart, so it's
-// for tests and for trying a cache locally without a bucket.
+// for tests and for trying a cache locally without a bucket. Construct one with `NewStore`.
 type Store struct {
 	entries map[string][]byte
 	mutex   sync.RWMutex
+}
+
+// NewStore constructs a store with the entries in `config`.
+func NewStore(config Config) *Store {
+	entries := map[string][]byte{}
+
+	for key, entry := range config.Entries {
+		entries[key] = bytes.Clone(entry)
+	}
+
+	return &Store{entries: entries}
 }
 
 // Delete removes the entry at `key`, if there is one.
@@ -54,10 +65,6 @@ func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-
-	if m.entries == nil {
-		m.entries = map[string][]byte{}
-	}
 
 	m.entries[key] = entry
 

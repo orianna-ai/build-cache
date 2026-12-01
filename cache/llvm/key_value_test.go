@@ -17,7 +17,7 @@ func TestKeyValue(t *testing.T) {
 	keyValue := &keyValueService{
 		Cache: &Cache{
 			Logger: zap.NewNop(),
-			Store:  &memory.Store{},
+			Store:  memory.NewStore(memory.Config{}),
 		},
 	}
 

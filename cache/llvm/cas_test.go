@@ -22,7 +22,7 @@ func newCAS(t *testing.T) *casService {
 	return &casService{
 		Cache: &Cache{
 			Logger:  zap.NewNop(),
-			Store:   &memory.Store{},
+			Store:   memory.NewStore(memory.Config{}),
 			TempDir: t.TempDir(),
 		},
 	}

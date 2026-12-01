@@ -28,7 +28,7 @@ func TestServe(t *testing.T) {
 
 	cache := &Cache{
 		Logger: zap.NewNop(),
-		Store:  &memory.Store{},
+		Store:  memory.NewStore(memory.Config{}),
 	}
 
 	done := make(chan error)

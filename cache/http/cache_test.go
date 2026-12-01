@@ -16,7 +16,7 @@ import (
 func TestCache(t *testing.T) {
 	server := httptest.NewServer(&Cache{
 		Logger: zap.NewNop(),
-		Store:  &memory.Store{},
+		Store:  memory.NewStore(memory.Config{}),
 	})
 	defer server.Close()
 

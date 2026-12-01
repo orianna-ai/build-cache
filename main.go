@@ -103,7 +103,7 @@ func main() {
 
 	switch *storeKind {
 	case "memory":
-		s = &memory.Store{}
+		s = memory.NewStore(memory.Config{})
 
 	case "r2":
 		s, err = r2.NewStore(ctx, r2.Config{
