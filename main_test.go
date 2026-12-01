@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
+	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
+	"github.com/orianna-ai/build-cache/storage"
+)
+
+// TestServeXcode checks that both of Xcode's services answer on the socket, the way Xcode reaches
+// them.
+func TestServeXcode(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	path := filepath.Join(t.TempDir(), "xcode.sock")
+
+	done := make(chan error)
+	go func() {
+		done <- serveXcode(ctx, zap.NewNop(), &storage.Memory{}, path)
+	}()
+
+	t.Cleanup(func() {
+		cancel()
+
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+
+	conn, err := grpc.NewClient("unix://"+path, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	saved, err := casv1.NewCASDBServiceClient(conn).Save(
+		ctx,
+		&casv1.CASSaveRequest{
+			Data: &casv1.CASBlob{
+				Blob: &casv1.CASBytes{Contents: &casv1.CASBytes_Data{Data: []byte("hello")}},
+			},
+		},
+		grpc.WaitForReady(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if saved.GetCasId() == nil {
+		t.Fatalf("got error %q from save, want an id", saved.GetError().GetDescription())
+	}
+
+	got, err := keyvaluev1.NewKeyValueDBClient(conn).GetValue(ctx, &keyvaluev1.GetValueRequest{Key: []byte("key")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.GetOutcome() != keyvaluev1.GetValueResponse_KEY_NOT_FOUND {
+		t.Fatalf("got outcome %s, want KEY_NOT_FOUND", got.GetOutcome())
+	}
+}

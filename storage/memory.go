@@ -1,0 +1,71 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"sync"
+)
+
+// Memory is a `Storage` that keeps its entries in memory. Nothing survives a restart, so it's for
+// tests and for trying the cache locally without a bucket.
+type Memory struct {
+	entries map[string][]byte
+	mutex   sync.RWMutex
+}
+
+func (m *Memory) Delete(ctx context.Context, key string) error {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	delete(m.entries, key)
+
+	return nil
+}
+
+func (m *Memory) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	entry, found := m.entries[key]
+	if !found {
+		return nil, 0, ErrNotFound
+	}
+
+	return io.NopCloser(bytes.NewReader(entry)), int64(len(entry)), nil
+}
+
+func (m *Memory) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	entry, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+
+	if int64(len(entry)) != size {
+		return fmt.Errorf("%q is %d bytes, want %d", key, len(entry), size)
+	}
+
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	if m.entries == nil {
+		m.entries = map[string][]byte{}
+	}
+
+	m.entries[key] = entry
+
+	return nil
+}
+
+func (m *Memory) Stat(ctx context.Context, key string) (int64, error) {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	entry, found := m.entries[key]
+	if !found {
+		return 0, ErrNotFound
+	}
+
+	return int64(len(entry)), nil
+}

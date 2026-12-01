@@ -1,0 +1,316 @@
+package xcode
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/zeebo/blake3"
+	"go.uber.org/zap"
+
+	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
+	"github.com/orianna-ai/build-cache/storage"
+)
+
+// CAS serves `CASDBService`, the store of compilation outputs. An object is a blob of data and the
+// ids of the objects it references, and its id is the hash of both, so Xcode can verify what it
+// reads and the same output is only ever stored once.
+//
+// An object is stored exactly the way LLVM hashes it: the number of references, each reference's
+// hash, the size of the data, and then the data, with every number a little-endian `uint64`. Its
+// id is the BLAKE3 hash of what's stored, so every object is checked against its id as it's read
+// back, and a corrupt one is an error rather than a wrong compilation.
+type CAS struct {
+	casv1.UnimplementedCASDBServiceServer
+
+	Logger  *zap.Logger
+	Storage storage.Storage
+
+	// TempDir is where objects are written when Xcode asks for them on disk rather than inline. Xcode
+	// moves the files it's given, so it must be on the same volume as Xcode's own cache. The default
+	// is `os.TempDir`.
+	TempDir string
+}
+
+func (c *CAS) Get(ctx context.Context, request *casv1.CASGetRequest) (*casv1.CASGetResponse, error) {
+	id, err := parseId(request.GetCasId().GetId())
+	if err != nil {
+		return casGetError(err), nil
+	}
+
+	references, blob, err := c.load(ctx, id, request.GetWriteToDisk())
+	if errors.Is(err, storage.ErrNotFound) {
+		return &casv1.CASGetResponse{Outcome: casv1.CASGetResponse_OBJECT_NOT_FOUND}, nil
+	} else if err != nil {
+		c.Logger.Warn("failed to get object", zap.Stringer("id", id), zap.Error(err))
+		return casGetError(err), nil
+	}
+
+	object := &casv1.CASObject{
+		Blob:       blob,
+		References: []*casv1.CASDataID{},
+	}
+
+	for _, reference := range references {
+		object.References = append(object.References, &casv1.CASDataID{Id: []byte(reference.String())})
+	}
+
+	return &casv1.CASGetResponse{
+		Contents: &casv1.CASGetResponse_Data{Data: object},
+		Outcome:  casv1.CASGetResponse_SUCCESS,
+	}, nil
+}
+
+func (c *CAS) Load(ctx context.Context, request *casv1.CASLoadRequest) (*casv1.CASLoadResponse, error) {
+	id, err := parseId(request.GetCasId().GetId())
+	if err != nil {
+		return casLoadError(err), nil
+	}
+
+	_, blob, err := c.load(ctx, id, request.GetWriteToDisk())
+	if errors.Is(err, storage.ErrNotFound) {
+		return &casv1.CASLoadResponse{Outcome: casv1.CASLoadResponse_OBJECT_NOT_FOUND}, nil
+	} else if err != nil {
+		c.Logger.Warn("failed to load object", zap.Stringer("id", id), zap.Error(err))
+		return casLoadError(err), nil
+	}
+
+	return &casv1.CASLoadResponse{
+		Contents: &casv1.CASLoadResponse_Data{Data: &casv1.CASBlob{Blob: blob}},
+		Outcome:  casv1.CASLoadResponse_SUCCESS,
+	}, nil
+}
+
+func (c *CAS) Put(ctx context.Context, request *casv1.CASPutRequest) (*casv1.CASPutResponse, error) {
+	references := []casId{}
+
+	for _, reference := range request.GetData().GetReferences() {
+		id, err := parseId(reference.GetId())
+		if err != nil {
+			return casPutError(err), nil
+		}
+
+		references = append(references, id)
+	}
+
+	id, err := c.store(ctx, references, request.GetData().GetBlob())
+	if err != nil {
+		c.Logger.Warn("failed to put object", zap.Error(err))
+		return casPutError(err), nil
+	}
+
+	return &casv1.CASPutResponse{
+		Contents: &casv1.CASPutResponse_CasId{CasId: &casv1.CASDataID{Id: []byte(id.String())}},
+	}, nil
+}
+
+func (c *CAS) Save(ctx context.Context, request *casv1.CASSaveRequest) (*casv1.CASSaveResponse, error) {
+	id, err := c.store(ctx, nil, request.GetData().GetBlob())
+	if err != nil {
+		c.Logger.Warn("failed to save object", zap.Error(err))
+		return casSaveError(err), nil
+	}
+
+	return &casv1.CASSaveResponse{
+		Contents: &casv1.CASSaveResponse_CasId{CasId: &casv1.CASDataID{Id: []byte(id.String())}},
+	}, nil
+}
+
+// load reads the object with an `id` and returns its references and its data. The data is
+// returned inline, or in a temporary file if `writeToDisk`.
+func (c *CAS) load(
+	ctx context.Context,
+	id casId,
+	writeToDisk bool,
+) ([]casId, *casv1.CASBytes, error) {
+	body, size, err := c.Storage.Get(ctx, objectKey(id))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer body.Close()
+
+	hasher := blake3.New()
+	reader := io.TeeReader(body, hasher)
+
+	var count uint64
+	if err := binary.Read(reader, binary.LittleEndian, &count); err != nil {
+		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+	}
+
+	if count > uint64(size)/hashSize {
+		return nil, nil, fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
+	}
+
+	references := make([]casId, count)
+	if err := binary.Read(reader, binary.LittleEndian, references); err != nil {
+		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+	}
+
+	var dataSize uint64
+	if err := binary.Read(reader, binary.LittleEndian, &dataSize); err != nil {
+		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+	}
+
+	if headerSize(len(references))+int64(dataSize) != size {
+		return nil, nil, fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
+	}
+
+	blob, err := c.read(reader, int64(dataSize), writeToDisk)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if !bytes.Equal(hasher.Sum(nil), id[:]) {
+		if path := blob.GetFilePath(); path != "" {
+			os.Remove(path)
+		}
+
+		return nil, nil, fmt.Errorf("%s is corrupt: its contents don't match its id", id)
+	}
+
+	return references, blob, nil
+}
+
+// read reads `size` bytes of data inline, or into a temporary file if `writeToDisk`.
+func (c *CAS) read(reader io.Reader, size int64, writeToDisk bool) (*casv1.CASBytes, error) {
+	if !writeToDisk {
+		data := make([]byte, size)
+		if _, err := io.ReadFull(reader, data); err != nil {
+			return nil, err
+		}
+
+		return &casv1.CASBytes{Contents: &casv1.CASBytes_Data{Data: data}}, nil
+	}
+
+	file, err := os.CreateTemp(c.TempDir, "build-cache-*")
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = io.CopyN(file, reader, size)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+
+	if err != nil {
+		os.Remove(file.Name())
+		return nil, err
+	}
+
+	return &casv1.CASBytes{Contents: &casv1.CASBytes_FilePath{FilePath: file.Name()}}, nil
+}
+
+// store writes an object with `references` and the data in `blob`, and returns its id. The data is
+// streamed from its file if Xcode sent a path rather than the bytes, which it's read twice for:
+// once to hash it, because the id is the key it's stored under, and once to store it.
+func (c *CAS) store(
+	ctx context.Context,
+	references []casId,
+	blob *casv1.CASBytes,
+) (casId, error) {
+	var data io.ReadSeeker
+	var dataSize int64
+
+	switch contents := blob.GetContents().(type) {
+	case *casv1.CASBytes_Data:
+		data = bytes.NewReader(contents.Data)
+		dataSize = int64(len(contents.Data))
+
+	case *casv1.CASBytes_FilePath:
+		file, err := os.Open(contents.FilePath)
+		if err != nil {
+			return casId{}, err
+		}
+		defer file.Close()
+
+		info, err := file.Stat()
+		if err != nil {
+			return casId{}, err
+		}
+
+		data = file
+		dataSize = info.Size()
+
+	default:
+		return casId{}, errors.New("object has no data")
+	}
+
+	header := encodeHeader(references, dataSize)
+
+	hasher := blake3.New()
+	hasher.Write(header)
+
+	if _, err := io.Copy(hasher, data); err != nil {
+		return casId{}, err
+	}
+
+	if _, err := data.Seek(0, io.SeekStart); err != nil {
+		return casId{}, err
+	}
+
+	id := casId(hasher.Sum(nil))
+
+	err := c.Storage.Put(
+		ctx,
+		objectKey(id),
+		io.MultiReader(bytes.NewReader(header), io.LimitReader(data, dataSize)),
+		int64(len(header))+dataSize,
+	)
+	if err != nil {
+		return id, err
+	}
+
+	return id, nil
+}
+
+// encodeHeader encodes everything that's stored before an object's data.
+func encodeHeader(references []casId, dataSize int64) []byte {
+	header := make([]byte, 0, headerSize(len(references)))
+	header = binary.LittleEndian.AppendUint64(header, uint64(len(references)))
+
+	for _, reference := range references {
+		header = append(header, reference[:]...)
+	}
+
+	return binary.LittleEndian.AppendUint64(header, uint64(dataSize))
+}
+
+// headerSize is the size of the header of an object with `references` references.
+func headerSize(references int) int64 {
+	return 8 + int64(references)*hashSize + 8
+}
+
+func objectKey(id casId) string {
+	return "xcode/cas/" + hex.EncodeToString(id[:])
+}
+
+func casGetError(err error) *casv1.CASGetResponse {
+	return &casv1.CASGetResponse{
+		Contents: &casv1.CASGetResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
+		Outcome:  casv1.CASGetResponse_ERROR,
+	}
+}
+
+func casLoadError(err error) *casv1.CASLoadResponse {
+	return &casv1.CASLoadResponse{
+		Contents: &casv1.CASLoadResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
+		Outcome:  casv1.CASLoadResponse_ERROR,
+	}
+}
+
+func casPutError(err error) *casv1.CASPutResponse {
+	return &casv1.CASPutResponse{
+		Contents: &casv1.CASPutResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
+	}
+}
+
+func casSaveError(err error) *casv1.CASSaveResponse {
+	return &casv1.CASSaveResponse{
+		Contents: &casv1.CASSaveResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
+	}
+}
