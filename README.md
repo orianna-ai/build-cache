@@ -5,16 +5,17 @@ S3-compatible store.
 
 ## Getting started
 
-Install build-cache:
+Install build-cache with Go, or download it from the latest release:
 
 ```sh
+# Go
 go install github.com/orianna-ai/build-cache@latest
+
+# curl
+curl -fsSL "https://github.com/orianna-ai/build-cache/releases/latest/download/build-cache-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C /usr/local/bin build-cache
 ```
 
-Binaries for macOS and Linux are also on
-[Releases](https://github.com/orianna-ai/build-cache/releases).
-
-Point your build tools at it:
+Point your build tools at the cache:
 
 ```sh
 # Bazel
@@ -39,19 +40,18 @@ export SCCACHE_CONF="$(build-cache setup sccache)"
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
-Then serve your bucket while you build. Credentials come from the standard AWS environment
-variables, or a profile in `~/.aws`:
+Serve your bucket while you build, with credentials from the standard AWS environment variables:
 
 ```sh
 export AWS_ACCESS_KEY_ID=...
 export AWS_SECRET_ACCESS_KEY=...
 
+# S3
 build-cache serve s3 --bucket my-build-cache
-```
 
-For Cloudflare R2, use an R2 API token's access key id and secret access key, and add
-`--endpoint https://<account>.r2.cloudflarestorage.com --region auto`. Run `build-cache serve s3
---help` for the other options.
+# R2
+build-cache serve s3 --bucket my-build-cache --endpoint https://<account>.r2.cloudflarestorage.com --region auto
+```
 
 ## How it works
 
