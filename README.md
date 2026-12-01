@@ -5,17 +5,37 @@ S3-compatible store.
 
 ## Getting started
 
-Install build-cache, then point your build tools at it:
+### Install
 
 ```sh
 go install github.com/orianna-ai/build-cache@latest
+```
 
+Binaries for macOS and Linux are also on
+[Releases](https://github.com/orianna-ai/build-cache/releases).
+
+### Bazel
+
+```sh
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
+```
+
+### ccache
+
+```sh
 build-cache setup ccache
+```
+
+### Gradle
+
+```sh
 build-cache setup gradle
+```
+
+### Metro
+
+```sh
 export EXPO_OVERRIDE_METRO_CONFIG="$(build-cache setup metro)"
-export SCCACHE_CONF="$(build-cache setup sccache)"
-export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
 Outside Expo, pass Metro its config with `--config`:
@@ -24,8 +44,22 @@ Outside Expo, pass Metro its config with `--config`:
 npx react-native start --config "$(build-cache setup metro)"
 ```
 
-Then serve your bucket while you build. Credentials come from the standard AWS environment
-variables, or a profile in `~/.aws`:
+### sccache
+
+```sh
+export SCCACHE_CONF="$(build-cache setup sccache)"
+```
+
+### Xcode
+
+```sh
+export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
+```
+
+### Serve
+
+Serve your bucket while you build. Credentials come from the standard AWS environment variables,
+or a profile in `~/.aws`:
 
 ```sh
 export AWS_ACCESS_KEY_ID=...
@@ -37,9 +71,6 @@ build-cache serve s3 --bucket my-build-cache
 For Cloudflare R2, use an R2 API token's access key id and secret access key, and add
 `--endpoint https://<account>.r2.cloudflarestorage.com --region auto`. Run `build-cache serve s3
 --help` for the other options.
-
-Binaries for macOS and Linux are also on
-[Releases](https://github.com/orianna-ai/build-cache/releases).
 
 ## How it works
 
