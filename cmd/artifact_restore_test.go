@@ -5,26 +5,30 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
 	httpcache "github.com/orianna-ai/build-cache/cache/http"
+	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestRestoreArtifact restores stored directories and files over what's at the target path, and
-// checks that a missing key, or an artifact that reaches outside its root, leaves the path alone.
+// TestRestoreArtifact restores stored directories and files over what's at the target path, with
+// their modes and modification times, and checks that a missing key, a corrupt download or an
+// artifact that reaches outside its root leaves the path alone.
 func TestRestoreArtifact(t *testing.T) {
-	store := memory.NewStore(memory.Config{})
+	memoryStore := memory.NewStore(memory.Config{})
 
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: zap.NewNop(),
-		Store:  store,
+		Store:  memoryStore,
 	})
 	defer server.Close()
 
@@ -32,17 +36,23 @@ func TestRestoreArtifact(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
-	putTestArtifact(t, store, "ios", []testEntry{
+	putTestArtifact(t, memoryStore, "ios", []testEntry{
 		{name: "./", mode: 0o755, kind: tar.TypeDir},
 		{name: "./Frameworks/", mode: 0o755, kind: tar.TypeDir},
 		{name: "./Frameworks/Lib", mode: 0o755, kind: tar.TypeReg, contents: "lib"},
 		{name: "./Info.plist", mode: 0o644, kind: tar.TypeReg, contents: "plist"},
 		{name: "./Lib", kind: tar.TypeSymlink, link: "Frameworks/Lib"},
 	})
-	putTestArtifact(t, store, "android", []testEntry{
+	android := buildTestArtifact(t, []testEntry{
 		{name: ".", mode: 0o644, kind: tar.TypeReg, contents: "apk"},
 	})
-	putTestArtifact(t, store, "escape", []testEntry{
+	putTestBytes(t, memoryStore, "android", android)
+
+	corrupt := bytes.Clone(android)
+	corrupt[len(corrupt)-8] ^= 0xff
+	putTestBytes(t, memoryStore, "corrupt", corrupt)
+
+	putTestArtifact(t, memoryStore, "escape", []testEntry{
 		{name: "./", mode: 0o755, kind: tar.TypeDir},
 		{name: "./out", kind: tar.TypeSymlink, link: dir},
 		{name: "./out/escaped", mode: 0o644, kind: tar.TypeReg, contents: "escaped"},
@@ -64,6 +74,8 @@ func TestRestoreArtifact(t *testing.T) {
 
 	assertTestFile(t, filepath.Join(app, "Info.plist"), "plist", 0o644)
 	assertTestFile(t, filepath.Join(app, "Lib"), "lib", 0o755)
+	assertTestModTime(t, app)
+	assertTestModTime(t, filepath.Join(app, "Frameworks"))
 
 	if _, err := os.Stat(filepath.Join(app, "stale")); !os.IsNotExist(err) {
 		t.Fatalf("got %v for the stale file, want it removed", err)
@@ -77,7 +89,11 @@ func TestRestoreArtifact(t *testing.T) {
 
 	assertTestFile(t, apk, "apk", 0o644)
 
-	for _, key := range []string{"missing", "escape"} {
+	if err := restoreArtifact(ctx, address, "missing", filepath.Join(dir, "restored", "missing")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
+	}
+
+	for _, key := range []string{"missing", "corrupt", "escape"} {
 		target := filepath.Join(dir, "restored", key)
 
 		if err := restoreArtifact(ctx, address, key, target); err == nil {
@@ -111,7 +127,9 @@ type testEntry struct {
 	link     string
 }
 
-func putTestArtifact(t *testing.T, store *memory.Store, key string, entries []testEntry) {
+var testModTime = time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+
+func buildTestArtifact(t *testing.T, entries []testEntry) []byte {
 	t.Helper()
 
 	var buffer bytes.Buffer
@@ -121,11 +139,13 @@ func putTestArtifact(t *testing.T, store *memory.Store, key string, entries []te
 
 	for _, entry := range entries {
 		header := &tar.Header{
-			Name:     entry.name,
-			Mode:     entry.mode,
-			Typeflag: entry.kind,
-			Size:     int64(len(entry.contents)),
+			Format:   tar.FormatPAX,
 			Linkname: entry.link,
+			Mode:     entry.mode,
+			ModTime:  testModTime,
+			Name:     entry.name,
+			Size:     int64(len(entry.contents)),
+			Typeflag: entry.kind,
 		}
 
 		if err := tarWriter.WriteHeader(header); err != nil {
@@ -145,8 +165,34 @@ func putTestArtifact(t *testing.T, store *memory.Store, key string, entries []te
 		t.Fatal(err)
 	}
 
-	if err := store.Put(context.Background(), "http/artifact/"+key, &buffer, int64(buffer.Len())); err != nil {
+	return buffer.Bytes()
+}
+
+func putTestArtifact(t *testing.T, memoryStore *memory.Store, key string, entries []testEntry) {
+	t.Helper()
+
+	putTestBytes(t, memoryStore, key, buildTestArtifact(t, entries))
+}
+
+func putTestBytes(t *testing.T, memoryStore *memory.Store, key string, artifact []byte) {
+	t.Helper()
+
+	err := memoryStore.Put(context.Background(), "http/artifact/"+key, bytes.NewReader(artifact), int64(len(artifact)))
+	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func assertTestModTime(t *testing.T, file string) {
+	t.Helper()
+
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !info.ModTime().Equal(testModTime) {
+		t.Fatalf("got modification time %v for %s, want %v", info.ModTime(), file, testModTime)
 	}
 }
 
@@ -170,4 +216,6 @@ func assertTestFile(t *testing.T, file string, contents string, mode os.FileMode
 	if info.Mode().Perm() != mode {
 		t.Fatalf("got mode %v for %s, want %v", info.Mode().Perm(), file, mode)
 	}
+
+	assertTestModTime(t, file)
 }

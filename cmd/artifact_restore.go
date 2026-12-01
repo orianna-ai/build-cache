@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+
+	"github.com/orianna-ai/build-cache/store"
 )
 
 var artifactRestoreKey string
@@ -20,10 +22,15 @@ var artifactRestoreKey string
 var artifactRestoreCmd = &cobra.Command{
 	Use:   "restore --key KEY PATH",
 	Short: "Restore a file or directory saved in the cache under a key",
-	Long:  "Restore a file or directory saved in the cache under a key, replacing whatever is at the path. It fails if nothing is saved under the key or the cache can't be reached, and leaves the path as it was.",
+	Long:  "Restore a file or directory saved in the cache under a key, replacing whatever is at the path. It exits with status 2 if nothing is saved under the key, and 1 if it fails for any other reason, such as the cache being unreachable, and either way leaves the path as it was.",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		err := restoreArtifact(cmd.Context(), httpAddress, artifactRestoreKey, args[0])
+		if errors.Is(err, store.ErrNotFound) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "nothing is saved under %s\n", artifactRestoreKey)
+			os.Exit(2)
+		}
+
 		cobra.CheckErr(err)
 	},
 }
@@ -49,7 +56,7 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, target
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("nothing is saved under %s", key)
+		return store.ErrNotFound
 	} else if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
@@ -70,6 +77,10 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, target
 	}
 	defer os.RemoveAll(temporary)
 
+	if _, err := io.Copy(io.Discard, gzipReader); err != nil {
+		return err
+	}
+
 	if err := os.RemoveAll(target); err != nil {
 		return err
 	}
@@ -87,8 +98,6 @@ func unpackArtifact(tarReader *tar.Reader, dir string) (string, error) {
 		return "", fmt.Errorf("%q is not the root of an artifact", header.Name)
 	}
 
-	mode := header.FileInfo().Mode().Perm()
-
 	switch header.Typeflag {
 	case tar.TypeDir:
 		temporary, err := os.MkdirTemp(dir, ".build-cache-*")
@@ -96,7 +105,7 @@ func unpackArtifact(tarReader *tar.Reader, dir string) (string, error) {
 			return "", err
 		}
 
-		if err := unpackDirectory(tarReader, temporary, mode); err != nil {
+		if err := unpackDirectory(tarReader, temporary, header); err != nil {
 			os.RemoveAll(temporary)
 			return "", err
 		}
@@ -109,7 +118,12 @@ func unpackArtifact(tarReader *tar.Reader, dir string) (string, error) {
 			return "", err
 		}
 
-		if err := writeFile(file, mode, tarReader); err != nil {
+		err = writeFile(file, header, tarReader)
+		if err == nil {
+			err = os.Chtimes(file.Name(), header.ModTime, header.ModTime)
+		}
+
+		if err != nil {
 			os.Remove(file.Name())
 			return "", err
 		}
@@ -121,36 +135,38 @@ func unpackArtifact(tarReader *tar.Reader, dir string) (string, error) {
 	}
 }
 
-func unpackDirectory(tarReader *tar.Reader, dir string, mode os.FileMode) error {
-	if err := os.Chmod(dir, mode); err != nil {
-		return err
-	}
-
+func unpackDirectory(tarReader *tar.Reader, dir string, rootHeader *tar.Header) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 
+	directories := map[string]*tar.Header{".": rootHeader}
+
 	for {
 		header, err := tarReader.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			break
 		} else if err != nil {
 			return err
 		}
 
 		name := path.Clean(header.Name)
-		mode := header.FileInfo().Mode().Perm()
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			err = root.MkdirAll(name, mode)
+			err = root.MkdirAll(name, header.FileInfo().Mode().Perm())
+			directories[name] = header
 
 		case tar.TypeReg:
 			var file *os.File
-			if file, err = root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode); err == nil {
-				err = writeFile(file, mode, tarReader)
+			if file, err = root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+				err = writeFile(file, header, tarReader)
+			}
+
+			if err == nil {
+				err = root.Chtimes(name, header.ModTime, header.ModTime)
 			}
 
 		case tar.TypeSymlink:
@@ -164,12 +180,24 @@ func unpackDirectory(tarReader *tar.Reader, dir string, mode os.FileMode) error 
 			return err
 		}
 	}
+
+	for name, header := range directories {
+		if err := root.Chmod(name, header.FileInfo().Mode().Perm()); err != nil {
+			return err
+		}
+
+		if err := root.Chtimes(name, header.ModTime, header.ModTime); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
-func writeFile(file *os.File, mode os.FileMode, contents io.Reader) error {
+func writeFile(file *os.File, header *tar.Header, contents io.Reader) error {
 	_, err := io.Copy(file, contents)
 
-	if chmodErr := file.Chmod(mode); err == nil {
+	if chmodErr := file.Chmod(header.FileInfo().Mode().Perm()); err == nil {
 		err = chmodErr
 	}
 

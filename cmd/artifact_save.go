@@ -95,6 +95,8 @@ func packArtifact(writer io.Writer, source string) error {
 			return err
 		}
 
+		header.Format = tar.FormatPAX
+
 		relative, err := filepath.Rel(source, file)
 		if err != nil {
 			return err

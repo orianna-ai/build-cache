@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -20,7 +21,8 @@ import (
 )
 
 // TestSaveArtifact checks that a directory, with a nested executable and a symlink, and a single
-// file are stored as tarballs of entries relative to the saved path.
+// file are stored as tarballs of entries relative to the saved path, with their modes and
+// modification times to the nanosecond.
 func TestSaveArtifact(t *testing.T) {
 	store := memory.NewStore(memory.Config{})
 
@@ -56,6 +58,20 @@ func TestSaveArtifact(t *testing.T) {
 
 	apk := filepath.Join(dir, "app.apk")
 	writeFile(apk, "apk", 0o644)
+
+	modTime := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+
+	for _, file := range []string{
+		filepath.Join(app, "Info.plist"),
+		filepath.Join(app, "Frameworks", "Lib"),
+		filepath.Join(app, "Frameworks"),
+		app,
+		apk,
+	} {
+		if err := os.Chtimes(file, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if err := saveArtifact(ctx, address, "ios", app); err != nil {
 		t.Fatal(err)
@@ -93,7 +109,7 @@ func TestSaveArtifact(t *testing.T) {
 			}
 			defer body.Close()
 
-			got := readTestArtifact(t, body)
+			got := readTestArtifact(t, body, modTime)
 
 			if len(got) != len(test.want) {
 				t.Fatalf("got entries %q, want %q", got, test.want)
@@ -108,7 +124,7 @@ func TestSaveArtifact(t *testing.T) {
 	}
 }
 
-func readTestArtifact(t *testing.T, reader io.Reader) []string {
+func readTestArtifact(t *testing.T, reader io.Reader, modTime time.Time) []string {
 	t.Helper()
 
 	gzipReader, err := gzip.NewReader(reader)
@@ -128,6 +144,10 @@ func readTestArtifact(t *testing.T, reader io.Reader) []string {
 		}
 
 		mode := header.FileInfo().Mode().Perm()
+
+		if header.Typeflag != tar.TypeSymlink && !header.ModTime.Equal(modTime) {
+			t.Fatalf("got modification time %v for %s, want %v", header.ModTime, header.Name, modTime)
+		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
