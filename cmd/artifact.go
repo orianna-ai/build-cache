@@ -6,8 +6,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const tarballRoot = "artifact"
-
 var artifactCmd = &cobra.Command{
 	Use:   "artifact",
 	Short: "Save and restore build outputs in the cache",

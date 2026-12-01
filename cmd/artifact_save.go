@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -101,7 +100,11 @@ func packArtifact(writer io.Writer, source string) error {
 			return err
 		}
 
-		header.Name = path.Join(tarballRoot, filepath.ToSlash(relative))
+		header.Name = "./" + filepath.ToSlash(relative)
+		if relative == "." {
+			header.Name = "."
+		}
+
 		if info.IsDir() {
 			header.Name += "/"
 		}

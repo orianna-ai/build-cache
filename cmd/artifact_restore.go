@@ -9,8 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -54,41 +54,83 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, target
 		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
+	gzipReader, err := gzip.NewReader(response.Body)
+	if err != nil {
+		return err
+	}
+	defer gzipReader.Close()
+
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
 
-	dir, err := os.MkdirTemp(filepath.Dir(target), ".build-cache-*")
+	temporary, err := unpackArtifact(tar.NewReader(gzipReader), filepath.Dir(target))
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
-
-	if err := unpackArtifact(response.Body, dir); err != nil {
-		return err
-	}
+	defer os.RemoveAll(temporary)
 
 	if err := os.RemoveAll(target); err != nil {
 		return err
 	}
 
-	return os.Rename(filepath.Join(dir, tarballRoot), target)
+	return os.Rename(temporary, target)
 }
 
-func unpackArtifact(reader io.Reader, dir string) error {
-	gzipReader, err := gzip.NewReader(reader)
+func unpackArtifact(tarReader *tar.Reader, dir string) (string, error) {
+	header, err := tarReader.Next()
 	if err != nil {
+		return "", err
+	}
+
+	if path.Clean(header.Name) != "." {
+		return "", fmt.Errorf("%q is not the root of an artifact", header.Name)
+	}
+
+	mode := header.FileInfo().Mode().Perm()
+
+	switch header.Typeflag {
+	case tar.TypeDir:
+		temporary, err := os.MkdirTemp(dir, ".build-cache-*")
+		if err != nil {
+			return "", err
+		}
+
+		if err := unpackDirectory(tarReader, temporary, mode); err != nil {
+			os.RemoveAll(temporary)
+			return "", err
+		}
+
+		return temporary, nil
+
+	case tar.TypeReg:
+		file, err := os.CreateTemp(dir, ".build-cache-*")
+		if err != nil {
+			return "", err
+		}
+
+		if err := writeFile(file, mode, tarReader); err != nil {
+			os.Remove(file.Name())
+			return "", err
+		}
+
+		return file.Name(), nil
+
+	default:
+		return "", fmt.Errorf("%q is neither a file nor a directory", header.Name)
+	}
+}
+
+func unpackDirectory(tarReader *tar.Reader, dir string, mode os.FileMode) error {
+	if err := os.Chmod(dir, mode); err != nil {
 		return err
 	}
-	defer gzipReader.Close()
 
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-
-	tarReader := tar.NewReader(gzipReader)
 
 	for {
 		header, err := tarReader.Next()
@@ -98,11 +140,7 @@ func unpackArtifact(reader io.Reader, dir string) error {
 			return err
 		}
 
-		name := strings.TrimSuffix(header.Name, "/")
-		if name != tarballRoot && !strings.HasPrefix(name, tarballRoot+"/") {
-			return fmt.Errorf("%q is outside the artifact", header.Name)
-		}
-
+		name := path.Clean(header.Name)
 		mode := header.FileInfo().Mode().Perm()
 
 		switch header.Typeflag {
@@ -110,7 +148,10 @@ func unpackArtifact(reader io.Reader, dir string) error {
 			err = root.MkdirAll(name, mode)
 
 		case tar.TypeReg:
-			err = unpackFile(root, name, mode, tarReader)
+			var file *os.File
+			if file, err = root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode); err == nil {
+				err = writeFile(file, mode, tarReader)
+			}
 
 		case tar.TypeSymlink:
 			err = root.Symlink(header.Linkname, name)
@@ -125,13 +166,13 @@ func unpackArtifact(reader io.Reader, dir string) error {
 	}
 }
 
-func unpackFile(root *os.Root, name string, mode os.FileMode, contents io.Reader) error {
-	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-	if err != nil {
-		return err
+func writeFile(file *os.File, mode os.FileMode, contents io.Reader) error {
+	_, err := io.Copy(file, contents)
+
+	if chmodErr := file.Chmod(mode); err == nil {
+		err = chmodErr
 	}
 
-	_, err = io.Copy(file, contents)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
