@@ -95,6 +95,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if *storeKind != "memory" && *bucket == "" {
+		panic("-bucket is required")
+	}
+
 	var s store.Store
 
 	switch *storeKind {
@@ -102,35 +106,17 @@ func main() {
 		s = &memory.Store{}
 
 	case "r2":
-		client, err := r2.NewClient(ctx, *r2AccountId, *maxConnections)
-		if err != nil {
-			panic(err)
-		}
-
-		s = &r2.Store{
-			Bucket: *bucket,
-			Client: client,
-			Prefix: *prefix,
-		}
+		s, err = r2.NewStore(ctx, *r2AccountId, *bucket, *prefix, *maxConnections)
 
 	case "s3":
-		client, err := s3.NewClient(ctx, *s3Endpoint, *s3Region, *maxConnections)
-		if err != nil {
-			panic(err)
-		}
-
-		s = &s3.Store{
-			Bucket: *bucket,
-			Client: client,
-			Prefix: *prefix,
-		}
+		s, err = s3.NewStore(ctx, *bucket, *prefix, *s3Endpoint, *s3Region, *maxConnections)
 
 	default:
-		panic(fmt.Sprintf("%q is not a store", *storeKind))
+		err = fmt.Errorf("%q is not a store", *storeKind)
 	}
 
-	if *storeKind != "memory" && *bucket == "" {
-		panic("-bucket is required")
+	if err != nil {
+		panic(err)
 	}
 
 	group, ctx := errgroup.WithContext(ctx)

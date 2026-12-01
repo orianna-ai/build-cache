@@ -57,15 +57,9 @@ func newFakeS3(t *testing.T) (*Store, *fakeS3) {
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 
-	client, err := NewClient(context.Background(), server.URL, "auto", 4)
+	s, err := NewStore(context.Background(), "bucket", "owner/name", server.URL, "auto", 4)
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	s := &Store{
-		Bucket: "bucket",
-		Client: client,
-		Prefix: "owner/name",
 	}
 
 	return s, fake
@@ -128,17 +122,17 @@ func TestStore(t *testing.T) {
 	}
 }
 
-// TestNewClientCapsConnectionsPerHost checks that the client's transport bounds its connections,
+// TestNewStoreCapsConnectionsPerHost checks that the store's client's transport bounds its connections,
 // which is what keeps a burst of requests from exhausting the process's threads on macOS.
-func TestNewClientCapsConnectionsPerHost(t *testing.T) {
-	client, err := NewClient(context.Background(), "https://example.com", "auto", 7)
+func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
+	s, err := NewStore(context.Background(), "bucket", "", "https://example.com", "auto", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	httpClient, ok := client.Options().HTTPClient.(interface{ GetTransport() *http.Transport })
+	httpClient, ok := s.Client.Options().HTTPClient.(interface{ GetTransport() *http.Transport })
 	if !ok {
-		t.Fatalf("got http client %T, want one with a transport", client.Options().HTTPClient)
+		t.Fatalf("got http client %T, want one with a transport", s.Client.Options().HTTPClient)
 	}
 
 	transport := httpClient.GetTransport()

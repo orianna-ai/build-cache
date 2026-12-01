@@ -5,21 +5,24 @@ import (
 	"context"
 	"fmt"
 
-	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
-
 	"github.com/orianna-ai/build-cache/store/s3"
 )
 
-// Store is a `store.Store` backed by an R2 bucket. R2 speaks S3's API, so it's an `s3.Store` with a
-// client from `NewClient`.
-type Store = s3.Store
-
-// NewClient constructs a client for the R2 buckets in an account. R2 authenticates with an R2 API
-// token's access key id and secret access key, which it reads from `AWS_ACCESS_KEY_ID` and
-// `AWS_SECRET_ACCESS_KEY` like any S3 client. R2 has a single region, `auto`.
-func NewClient(ctx context.Context, accountId string, maxConnections int) (*awss3.Client, error) {
-	return s3.NewClient(
+// NewStore constructs a store for the keys under `prefix` in an account's `bucket`. R2 speaks S3's
+// API, so it's an `s3.Store` pointed at the account's endpoint, in R2's single region, `auto`. It
+// authenticates with an R2 API token's access key id and secret access key, which it reads from
+// `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` like any S3 client.
+func NewStore(
+	ctx context.Context,
+	accountId string,
+	bucket string,
+	prefix string,
+	maxConnections int,
+) (*s3.Store, error) {
+	return s3.NewStore(
 		ctx,
+		bucket,
+		prefix,
 		fmt.Sprintf("https://%s.r2.cloudflarestorage.com", accountId),
 		"auto",
 		maxConnections,

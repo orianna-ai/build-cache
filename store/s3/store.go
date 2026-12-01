@@ -21,7 +21,7 @@ type Store struct {
 	// Bucket is the name of the bucket.
 	Bucket string
 
-	// Client is the client the bucket is reached through, usually from `NewClient`.
+	// Client is the client the bucket is reached through.
 	Client *awss3.Client
 
 	// Prefix is prepended to every key, so several repositories can share a bucket without sharing
@@ -29,21 +29,24 @@ type Store struct {
 	Prefix string
 }
 
-// NewClient constructs an S3 client from the environment's AWS configuration, such as
-// `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. An `endpoint` points it at a service that speaks
-// S3's API instead of at AWS, and an empty `region` leaves the environment's region.
+// NewStore constructs a store for the keys under `prefix` in `bucket`, with a client configured from
+// the environment's AWS configuration, such as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. An
+// `endpoint` points it at a service that speaks S3's API instead of at AWS, and an empty `region`
+// leaves the environment's region.
 //
 // A build makes thousands of cache requests at once, and without a limit the client would open a
 // connection for each of them. On macOS every TLS handshake holds an OS thread while the Security
 // framework verifies the certificate, so a few thousand at once exhaust the process's threads and
 // the Go runtime aborts. `maxConnections` bounds the connections per host, and requests beyond it
 // wait for one to free up or share one over HTTP/2.
-func NewClient(
+func NewStore(
 	ctx context.Context,
+	bucket string,
+	prefix string,
 	endpoint string,
 	region string,
 	maxConnections int,
-) (*awss3.Client, error) {
+) (*Store, error) {
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
 		transport.ForceAttemptHTTP2 = true
 		transport.MaxConnsPerHost = maxConnections
@@ -72,7 +75,13 @@ func NewClient(
 		}
 	})
 
-	return client, nil
+	store := &Store{
+		Bucket: bucket,
+		Client: client,
+		Prefix: prefix,
+	}
+
+	return store, nil
 }
 
 // Delete deletes the object at `key`, if there is one.
