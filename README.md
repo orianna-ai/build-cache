@@ -4,12 +4,10 @@ A remote build cache for Xcode, Bazel, ccache and Gradle, backed by any S3-compa
 
 ## Getting started
 
+Install build-cache, then point your build tools at it:
+
 ```sh
 go install github.com/orianna-ai/build-cache@latest
-
-export AWS_ACCESS_KEY_ID=...
-export AWS_SECRET_ACCESS_KEY=...
-build-cache serve s3 --bucket my-build-cache &
 
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
 build-cache setup ccache
@@ -17,36 +15,22 @@ build-cache setup gradle
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
-Binaries for macOS and Linux are also on
-[Releases](https://github.com/orianna-ai/build-cache/releases).
-
-## Stores
-
-| Command | Store |
-|---|---|
-| `build-cache serve s3` | An S3 bucket, or a bucket in any service that speaks S3's API |
-| `build-cache serve memory` | Memory, until the command stops |
-
-`serve s3` takes these flags:
-
-| Flag | |
-|---|---|
-| `--bucket` | Bucket to store the cache in. Required. |
-| `--endpoint` | URL of a service that speaks S3's API, to use instead of AWS. |
-| `--region` | Region of the bucket. Defaults to the environment's. |
-| `--prefix` | Prepended to every key, so several repositories can share a bucket. |
-| `--max-connections` | Concurrent connections to the bucket. Defaults to 256. |
-
-Credentials come from the standard AWS configuration: `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, or a profile in `~/.aws`. For Cloudflare R2, use an R2 API token's access
-key id and secret access key, with the account's endpoint and R2's `auto` region:
+Then serve your bucket while you build. Credentials come from the standard AWS environment
+variables, or a profile in `~/.aws`:
 
 ```sh
-build-cache serve s3 \
-	--bucket my-build-cache \
-	--endpoint https://<account>.r2.cloudflarestorage.com \
-	--region auto
+export AWS_ACCESS_KEY_ID=...
+export AWS_SECRET_ACCESS_KEY=...
+
+build-cache serve s3 --bucket my-build-cache
 ```
+
+For Cloudflare R2, use an R2 API token's access key id and secret access key, and add
+`--endpoint https://<account>.r2.cloudflarestorage.com --region auto`. Run `build-cache serve s3
+--help` for the other options.
+
+Binaries for macOS and Linux are also on
+[Releases](https://github.com/orianna-ai/build-cache/releases).
 
 ## How it works
 
