@@ -18,12 +18,6 @@ export SCCACHE_CONF="$(build-cache setup sccache)"
 export XCODE_XCCONFIG_FILE="$(build-cache setup xcode)"
 ```
 
-Outside Expo, pass Metro its config with `--config`:
-
-```sh
-npx react-native start --config "$(build-cache setup metro)"
-```
-
 Then serve your bucket while you build. Credentials come from the standard AWS environment
 variables, or a profile in `~/.aws`:
 
