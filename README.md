@@ -29,6 +29,13 @@ For Cloudflare R2, use an R2 API token's access key id and secret access key, an
 `--endpoint https://<account>.r2.cloudflarestorage.com --region auto`. Run `build-cache serve s3
 --help` for the other options.
 
+To export metrics, set the standard OpenTelemetry environment variables, for example
+`OTEL_METRICS_EXPORTER=otlp` and `OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_METRICS_EXPORTER=prometheus`
+to serve them on `localhost:9464/metrics`. build-cache records each request's duration and outcome
+(`hit`, `miss`, `ok` or `error`) as `build_cache.request.duration`, each request to the bucket as
+`build_cache.store.duration` and `http.client.request.duration`, and requests in flight as
+`build_cache.requests.active`.
+
 Binaries for macOS and Linux are also on
 [Releases](https://github.com/orianna-ai/build-cache/releases).
 

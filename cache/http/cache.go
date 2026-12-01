@@ -9,10 +9,12 @@ import (
 	"os"
 	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
 
+	"github.com/orianna-ai/build-cache/metrics"
 	"github.com/orianna-ai/build-cache/store"
 )
 
@@ -57,6 +59,8 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
+	measurement := metrics.StartRequest(request.Context(), "http", strings.ToLower(request.Method))
+
 	var err error
 
 	switch request.Method {
@@ -78,7 +82,19 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	default:
 		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
+		measurement.End(request.Context(), metrics.Error)
 		return
+	}
+
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		measurement.End(request.Context(), metrics.Miss)
+	case err != nil:
+		measurement.End(request.Context(), metrics.Error)
+	case request.Method == http.MethodGet || request.Method == http.MethodHead:
+		measurement.End(request.Context(), metrics.Hit)
+	default:
+		measurement.End(request.Context(), metrics.OK)
 	}
 
 	if errors.Is(err, store.ErrNotFound) {

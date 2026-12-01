@@ -12,6 +12,7 @@ import (
 
 	"github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/cache/llvm"
+	"github.com/orianna-ai/build-cache/metrics"
 	"github.com/orianna-ai/build-cache/store"
 )
 
@@ -28,6 +29,8 @@ type Server struct {
 // NewServer constructs a server for `store`, and listens on the HTTP address and LLVM socket in
 // `config` so that an address in use or a bad socket path fails before anything is served.
 func NewServer(config Config, store store.Store) (*Server, error) {
+	store = &metrics.Store{Store: store}
+
 	logger, err := zap.NewProduction()
 	if err != nil {
 		return nil, err
