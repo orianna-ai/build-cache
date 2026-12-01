@@ -25,7 +25,7 @@ eval "$(build-cache setup all)"
 echo "try-import $(build-cache setup bazel)" >>~/.bazelrc
 
 # ccache
-build-cache setup ccache
+export CCACHE_REMOTE_STORAGE="$(build-cache setup ccache)"
 
 # expo
 export EXPO_OVERRIDE_METRO_CONFIG="$(build-cache setup metro)"

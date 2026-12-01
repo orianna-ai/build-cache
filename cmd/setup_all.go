@@ -1,9 +1,7 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -12,10 +10,10 @@ import (
 var setupAllCmd = &cobra.Command{
 	Use:   "all",
 	Short: "Point every build tool at the cache, and print the shell code that sets their environment",
-	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the shell code that sets the environment variables some of them read, for eval \"$(build-cache setup all)\". A variable that's already set is left as it is. ccache is skipped if it isn't installed, and Bazel only reads its file once a bazelrc has a try-import of it.",
+	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the shell code that sets the environment variables some of them read, for eval \"$(build-cache setup all)\". A variable that's already set is left as it is. Bazel only reads its file once a bazelrc has a try-import of it.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		exports, err := setupAll(cmd.Context(), httpAddress, llvmSocket)
+		exports, err := setupAll(httpAddress, llvmSocket)
 		cobra.CheckErr(err)
 
 		fmt.Fprint(cmd.OutOrStdout(), exports)
@@ -26,15 +24,9 @@ func init() {
 	setupCmd.AddCommand(setupAllCmd)
 }
 
-func setupAll(ctx context.Context, httpAddress string, llvmSocket string) (string, error) {
+func setupAll(httpAddress string, llvmSocket string) (string, error) {
 	if _, err := setupBazel(httpAddress); err != nil {
 		return "", err
-	}
-
-	if _, err := exec.LookPath("ccache"); err == nil {
-		if err := setupCcache(ctx, httpAddress); err != nil {
-			return "", err
-		}
 	}
 
 	if _, err := setupGradle(httpAddress); err != nil {
@@ -57,6 +49,7 @@ func setupAll(ctx context.Context, httpAddress string, llvmSocket string) (strin
 	}
 
 	exports := [][2]string{
+		{"CCACHE_REMOTE_STORAGE", setupCcache(httpAddress)},
 		{"EXPO_OVERRIDE_METRO_CONFIG", metro},
 		{"SCCACHE_CONF", sccache},
 		{"XCODE_XCCONFIG_FILE", xcode},

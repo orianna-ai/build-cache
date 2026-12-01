@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,9 +14,8 @@ func TestSetupAll(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "it's home")
 	t.Setenv("HOME", home)
 	t.Setenv("GRADLE_USER_HOME", "")
-	t.Setenv("PATH", t.TempDir())
 
-	exports, err := setupAll(context.Background(), "127.0.0.1:12321", "/tmp/llvm.sock")
+	exports, err := setupAll("127.0.0.1:12321", "/tmp/llvm.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +32,7 @@ func TestSetupAll(t *testing.T) {
 		}
 	}
 
-	script := exports + `printf '%s\n' "$EXPO_OVERRIDE_METRO_CONFIG" "$SCCACHE_CONF" "$XCODE_XCCONFIG_FILE"`
+	script := exports + `printf '%s\n' "$CCACHE_REMOTE_STORAGE" "$EXPO_OVERRIDE_METRO_CONFIG" "$SCCACHE_CONF" "$XCODE_XCCONFIG_FILE"`
 
 	command := exec.Command("/bin/sh", "-c", script)
 	command.Env = []string{"XCODE_XCCONFIG_FILE=/custom.xcconfig"}
@@ -45,6 +43,7 @@ func TestSetupAll(t *testing.T) {
 	}
 
 	want := []string{
+		"http://127.0.0.1:12321/ccache",
 		filepath.Join(home, ".build-cache", "metro.config.js"),
 		filepath.Join(home, ".build-cache", "sccache.toml"),
 		"/custom.xcconfig",
