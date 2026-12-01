@@ -15,29 +15,29 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var stashRestoreKey string
+var artifactRestoreKey string
 
-var stashRestoreCmd = &cobra.Command{
+var artifactRestoreCmd = &cobra.Command{
 	Use:   "restore --key KEY PATH",
 	Short: "Restore a file or directory saved in the cache under a key",
 	Long:  "Restore a file or directory saved in the cache under a key, replacing whatever is at the path. It fails if nothing is saved under the key or the cache can't be reached, and leaves the path as it was.",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		err := restoreStash(cmd.Context(), httpAddress, stashRestoreKey, args[0])
+		err := restoreArtifact(cmd.Context(), httpAddress, artifactRestoreKey, args[0])
 		cobra.CheckErr(err)
 	},
 }
 
 func init() {
-	stashCmd.AddCommand(stashRestoreCmd)
+	artifactCmd.AddCommand(artifactRestoreCmd)
 
-	stashRestoreCmd.Flags().StringVar(&stashRestoreKey, "key", "", "key it was saved under")
+	artifactRestoreCmd.Flags().StringVar(&artifactRestoreKey, "key", "", "key it was saved under")
 
-	cobra.CheckErr(stashRestoreCmd.MarkFlagRequired("key"))
+	cobra.CheckErr(artifactRestoreCmd.MarkFlagRequired("key"))
 }
 
-func restoreStash(ctx context.Context, httpAddress string, key string, target string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, stashURL(httpAddress, key), nil)
+func restoreArtifact(ctx context.Context, httpAddress string, key string, target string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)
 	if err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func restoreStash(ctx context.Context, httpAddress string, key string, target st
 	}
 	defer os.RemoveAll(dir)
 
-	if err := readStash(response.Body, dir); err != nil {
+	if err := readArtifact(response.Body, dir); err != nil {
 		return err
 	}
 
@@ -72,10 +72,10 @@ func restoreStash(ctx context.Context, httpAddress string, key string, target st
 		return err
 	}
 
-	return os.Rename(filepath.Join(dir, stashRoot), target)
+	return os.Rename(filepath.Join(dir, artifactRoot), target)
 }
 
-func readStash(reader io.Reader, dir string) error {
+func readArtifact(reader io.Reader, dir string) error {
 	gzipReader, err := gzip.NewReader(reader)
 	if err != nil {
 		return err
@@ -99,8 +99,8 @@ func readStash(reader io.Reader, dir string) error {
 		}
 
 		name := strings.TrimSuffix(header.Name, "/")
-		if name != stashRoot && !strings.HasPrefix(name, stashRoot+"/") {
-			return fmt.Errorf("%q is outside the stash", header.Name)
+		if name != artifactRoot && !strings.HasPrefix(name, artifactRoot+"/") {
+			return fmt.Errorf("%q is outside the artifact", header.Name)
 		}
 
 		mode := header.FileInfo().Mode().Perm()
@@ -110,7 +110,7 @@ func readStash(reader io.Reader, dir string) error {
 			err = root.MkdirAll(name, mode)
 
 		case tar.TypeReg:
-			err = writeStashFile(root, name, mode, tarReader)
+			err = writeArtifactFile(root, name, mode, tarReader)
 
 		case tar.TypeSymlink:
 			err = root.Symlink(header.Linkname, name)
@@ -125,7 +125,7 @@ func readStash(reader io.Reader, dir string) error {
 	}
 }
 
-func writeStashFile(root *os.Root, name string, mode os.FileMode, contents io.Reader) error {
+func writeArtifactFile(root *os.Root, name string, mode os.FileMode, contents io.Reader) error {
 	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err

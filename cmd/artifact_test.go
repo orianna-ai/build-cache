@@ -14,9 +14,9 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestStash saves a directory and a file through an HTTP cache and restores them elsewhere, the
+// TestArtifact saves a directory and a file through an HTTP cache and restores them elsewhere, the
 // way a build machine would reuse an app another machine built.
-func TestStash(t *testing.T) {
+func TestArtifact(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: zap.NewNop(),
 		Store:  memory.NewStore(memory.Config{}),
@@ -38,18 +38,18 @@ func TestStash(t *testing.T) {
 	apk := filepath.Join(dir, "built", "app.apk")
 	writeTestFile(t, apk, "apk", 0o644)
 
-	if err := saveStash(ctx, address, "ios-abc", app); err != nil {
+	if err := saveArtifact(ctx, address, "ios-abc", app); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := saveStash(ctx, address, "android-abc", apk); err != nil {
+	if err := saveArtifact(ctx, address, "android-abc", apk); err != nil {
 		t.Fatal(err)
 	}
 
 	restoredApp := filepath.Join(dir, "restored", "App.app")
 	writeTestFile(t, filepath.Join(restoredApp, "stale"), "stale", 0o644)
 
-	if err := restoreStash(ctx, address, "ios-abc", restoredApp); err != nil {
+	if err := restoreArtifact(ctx, address, "ios-abc", restoredApp); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,7 +67,7 @@ func TestStash(t *testing.T) {
 
 	restoredApk := filepath.Join(dir, "restored", "app.apk")
 
-	if err := restoreStash(ctx, address, "android-abc", restoredApk); err != nil {
+	if err := restoreArtifact(ctx, address, "android-abc", restoredApk); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +75,7 @@ func TestStash(t *testing.T) {
 
 	missing := filepath.Join(dir, "restored", "Missing.app")
 
-	if err := restoreStash(ctx, address, "ios-missing", missing); err == nil {
+	if err := restoreArtifact(ctx, address, "ios-missing", missing); err == nil {
 		t.Fatal("got nil error for a missing key, want one")
 	}
 

@@ -15,28 +15,28 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var stashSaveKey string
+var artifactSaveKey string
 
-var stashSaveCmd = &cobra.Command{
+var artifactSaveCmd = &cobra.Command{
 	Use:   "save --key KEY PATH",
 	Short: "Save a file or directory in the cache under a key",
 	Long:  "Save a file or directory in the cache under a key, replacing whatever was saved under it before.",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		err := saveStash(cmd.Context(), httpAddress, stashSaveKey, args[0])
+		err := saveArtifact(cmd.Context(), httpAddress, artifactSaveKey, args[0])
 		cobra.CheckErr(err)
 	},
 }
 
 func init() {
-	stashCmd.AddCommand(stashSaveCmd)
+	artifactCmd.AddCommand(artifactSaveCmd)
 
-	stashSaveCmd.Flags().StringVar(&stashSaveKey, "key", "", "key to save it under")
+	artifactSaveCmd.Flags().StringVar(&artifactSaveKey, "key", "", "key to save it under")
 
-	cobra.CheckErr(stashSaveCmd.MarkFlagRequired("key"))
+	cobra.CheckErr(artifactSaveCmd.MarkFlagRequired("key"))
 }
 
-func saveStash(ctx context.Context, httpAddress string, key string, root string) error {
+func saveArtifact(ctx context.Context, httpAddress string, key string, root string) error {
 	if _, err := os.Lstat(root); err != nil {
 		return err
 	}
@@ -45,10 +45,10 @@ func saveStash(ctx context.Context, httpAddress string, key string, root string)
 	defer reader.Close()
 
 	go func() {
-		writer.CloseWithError(writeStash(writer, root))
+		writer.CloseWithError(writeArtifact(writer, root))
 	}()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPut, stashURL(httpAddress, key), reader)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, artifactURL(httpAddress, key), reader)
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func saveStash(ctx context.Context, httpAddress string, key string, root string)
 	return nil
 }
 
-func writeStash(writer io.Writer, root string) error {
+func writeArtifact(writer io.Writer, root string) error {
 	gzipWriter, err := gzip.NewWriterLevel(writer, gzip.BestSpeed)
 	if err != nil {
 		return err
@@ -101,7 +101,7 @@ func writeStash(writer io.Writer, root string) error {
 			return err
 		}
 
-		header.Name = path.Join(stashRoot, filepath.ToSlash(relative))
+		header.Name = path.Join(artifactRoot, filepath.ToSlash(relative))
 		if info.IsDir() {
 			header.Name += "/"
 		}
