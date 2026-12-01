@@ -52,7 +52,7 @@ serves.
 
 Run any command with `--help` for details.
 
-## Set up build tools
+## Setup
 
 ```sh
 build-cache setup ccache
