@@ -2,11 +2,6 @@
 
 A remote build cache for Xcode, Bazel, ccache and Gradle, backed by any S3-compatible store.
 
-| Tool | Protocol | Served on |
-|---|---|---|
-| Xcode | LLVM's compilation cache, over gRPC | `~/.build-cache/llvm.sock` |
-| Bazel, ccache, Gradle | HTTP cache | `127.0.0.1:12321` |
-
 ## Getting started
 
 ```sh
