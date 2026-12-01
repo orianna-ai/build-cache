@@ -8,12 +8,13 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"go.uber.org/zap"
+
+	"github.com/orianna-ai/build-cache/cache"
+	"github.com/orianna-ai/build-cache/store"
 )
 
-var (
-	httpAddress string
-	llvmSocket  string
-)
+var server cache.Server
 
 var rootCmd = &cobra.Command{
 	Use:          "build-cache",
@@ -34,10 +35,23 @@ func Execute() {
 	}
 }
 
+// serve serves `s` with the server in the root command's flags until `ctx` is done.
+func serve(ctx context.Context, s store.Store) error {
+	logger, err := zap.NewProduction()
+	if err != nil {
+		return err
+	}
+
+	server.Logger = logger
+	server.Store = s
+
+	return server.Serve(ctx)
+}
+
 func init() {
 	home, err := os.UserHomeDir()
 	cobra.CheckErr(err)
 
-	rootCmd.PersistentFlags().StringVar(&httpAddress, "http-address", "127.0.0.1:12321", "address to serve the http cache on, or empty to not serve it")
-	rootCmd.PersistentFlags().StringVar(&llvmSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket to serve the llvm cache on, or empty to not serve it")
+	rootCmd.PersistentFlags().StringVar(&server.HTTPAddress, "http-address", "127.0.0.1:12321", "address to serve the http cache on, or empty to not serve it")
+	rootCmd.PersistentFlags().StringVar(&server.LLVMSocket, "llvm-socket", filepath.Join(home, ".build-cache", "llvm.sock"), "path of the unix socket to serve the llvm cache on, or empty to not serve it")
 }
