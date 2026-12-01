@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
@@ -28,111 +28,158 @@ func main() {
 		panic(err)
 	}
 
-	bucket := flag.String(
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := newCommand(home).ExecuteContext(ctx); err != nil {
+		os.Exit(1)
+	}
+}
+
+// options are the command's flags.
+type options struct {
+	Bucket         string
+	HTTPAddress    string
+	LLVMSocket     string
+	MaxConnections int
+	Prefix         string
+	R2AccountId    string
+	S3Endpoint     string
+	S3Region       string
+	Store          string
+}
+
+// newCommand constructs the `build-cache` command, which serves a store to every build tool it's
+// configured for until it's interrupted.
+func newCommand(home string) *cobra.Command {
+	options := &options{}
+
+	command := &cobra.Command{
+		Use:   "build-cache",
+		Short: "Serve a remote build cache to Xcode, ccache, Gradle and Bazel",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, args []string) error {
+			return run(command.Context(), options)
+		},
+		SilenceUsage: true,
+	}
+
+	flags := command.Flags()
+
+	flags.StringVar(
+		&options.Bucket,
 		"bucket",
 		"",
 		"name of the r2 or s3 bucket to store the cache in",
 	)
 
-	httpAddress := flag.String(
-		"http_address",
+	flags.StringVar(
+		&options.HTTPAddress,
+		"http-address",
 		"127.0.0.1:12321",
 		"address to serve the http cache on, or empty to not serve it",
 	)
 
-	llvmSocket := flag.String(
-		"llvm_socket",
+	flags.StringVar(
+		&options.LLVMSocket,
+		"llvm-socket",
 		filepath.Join(home, ".build-cache", "llvm.sock"),
 		"path of the unix socket to serve the llvm cache on, or empty to not serve it",
 	)
 
-	maxConnections := flag.Int(
-		"max_connections",
+	flags.IntVar(
+		&options.MaxConnections,
+		"max-connections",
 		256,
 		"maximum number of concurrent connections to the r2 or s3 bucket",
 	)
 
-	prefix := flag.String(
+	flags.StringVar(
+		&options.Prefix,
 		"prefix",
 		"",
 		"prefix of every key in the bucket, so several caches can share it",
 	)
 
-	r2AccountId := flag.String(
-		"r2_account_id",
+	flags.StringVar(
+		&options.R2AccountId,
+		"r2-account-id",
 		"a5fd65c096720c242cfdc94b9deabeb1", // orianna
 		"cloudflare account id of the r2 bucket",
 	)
 
-	s3Endpoint := flag.String(
-		"s3_endpoint",
+	flags.StringVar(
+		&options.S3Endpoint,
+		"s3-endpoint",
 		"",
 		"url of a service that speaks s3's api to use instead of aws",
 	)
 
-	s3Region := flag.String(
-		"s3_region",
+	flags.StringVar(
+		&options.S3Region,
+		"s3-region",
 		"",
 		"region of the s3 bucket, or empty to use the environment's",
 	)
 
-	storeKind := flag.String(
+	flags.StringVar(
+		&options.Store,
 		"store",
 		"r2",
 		"where to store the cache: memory, r2 or s3",
 	)
 
-	flag.Parse()
+	return command
+}
+
+// run serves a store to every build tool in `options` until `ctx` is done.
+func run(ctx context.Context, options *options) error {
+	if options.Store != "memory" && options.Bucket == "" {
+		return errors.New("--bucket is required")
+	}
 
 	logger, err := zap.NewProduction()
 	if err != nil {
-		panic(err)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if *storeKind != "memory" && *bucket == "" {
-		panic("-bucket is required")
+		return err
 	}
 
 	var s store.Store
 
-	switch *storeKind {
+	switch options.Store {
 	case "memory":
 		s = memory.NewStore(memory.Config{})
 
 	case "r2":
 		s, err = r2.NewStore(ctx, r2.Config{
-			AccountId:      *r2AccountId,
-			Bucket:         *bucket,
-			MaxConnections: *maxConnections,
-			Prefix:         *prefix,
+			AccountId:      options.R2AccountId,
+			Bucket:         options.Bucket,
+			MaxConnections: options.MaxConnections,
+			Prefix:         options.Prefix,
 		})
 
 	case "s3":
 		s, err = s3.NewStore(ctx, s3.Config{
-			Bucket:         *bucket,
-			Endpoint:       *s3Endpoint,
-			MaxConnections: *maxConnections,
-			Prefix:         *prefix,
-			Region:         *s3Region,
+			Bucket:         options.Bucket,
+			Endpoint:       options.S3Endpoint,
+			MaxConnections: options.MaxConnections,
+			Prefix:         options.Prefix,
+			Region:         options.S3Region,
 		})
 
 	default:
-		err = fmt.Errorf("%q is not a store", *storeKind)
+		err = fmt.Errorf("%q is not a store", options.Store)
 	}
 
 	if err != nil {
-		panic(err)
+		return err
 	}
 
 	group, ctx := errgroup.WithContext(ctx)
 
-	if *httpAddress != "" {
-		listener, err := net.Listen("tcp", *httpAddress)
+	if options.HTTPAddress != "" {
+		listener, err := net.Listen("tcp", options.HTTPAddress)
 		if err != nil {
-			panic(err)
+			return err
 		}
 
 		cache := &http.Cache{
@@ -147,10 +194,10 @@ func main() {
 		})
 	}
 
-	if *llvmSocket != "" {
-		listener, err := listenUnix(*llvmSocket)
+	if options.LLVMSocket != "" {
+		listener, err := listenUnix(options.LLVMSocket)
 		if err != nil {
-			panic(err)
+			return err
 		}
 
 		cache := &llvm.Cache{
@@ -165,9 +212,7 @@ func main() {
 		})
 	}
 
-	if err := group.Wait(); err != nil {
-		panic(err)
-	}
+	return group.Wait()
 }
 
 // listenUnix listens on a Unix socket at `path`. A socket left behind by a previous run would stop

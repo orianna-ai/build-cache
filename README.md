@@ -18,21 +18,21 @@ R2 and S3 credentials come from the standard AWS environment variables.
 
 ```sh
 AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... build-cache \
-	-bucket omni-cache \
-	-prefix orianna-ai/orianna
+	--bucket omni-cache \
+	--prefix orianna-ai/orianna
 ```
 
 | Flag | Default | |
 |---|---|---|
-| `-store` | `r2` | Where to store the cache: `memory`, `r2` or `s3`. |
-| `-bucket` | | R2 or S3 bucket to store the cache in. |
-| `-prefix` | | Prefix of every key, so several caches can share a bucket. |
-| `-max_connections` | `256` | Concurrent connections to the bucket. |
-| `-r2_account_id` | orianna | Cloudflare account of the R2 bucket. |
-| `-s3_endpoint` | AWS | URL of a service that speaks S3's API. |
-| `-s3_region` | environment | Region of the S3 bucket. |
-| `-http_address` | `127.0.0.1:12321` | Address of the HTTP cache; empty to turn it off. |
-| `-llvm_socket` | `~/.build-cache/llvm.sock` | Socket of the LLVM cache; empty to turn it off. |
+| `--store` | `r2` | Where to store the cache: `memory`, `r2` or `s3`. |
+| `--bucket` | | R2 or S3 bucket to store the cache in. |
+| `--prefix` | | Prefix of every key, so several caches can share a bucket. |
+| `--max-connections` | `256` | Concurrent connections to the bucket. |
+| `--r2-account-id` | orianna | Cloudflare account of the R2 bucket. |
+| `--s3-endpoint` | AWS | URL of a service that speaks S3's API. |
+| `--s3-region` | environment | Region of the S3 bucket. |
+| `--http-address` | `127.0.0.1:12321` | Address of the HTTP cache; empty to turn it off. |
+| `--llvm-socket` | `~/.build-cache/llvm.sock` | Socket of the LLVM cache; empty to turn it off. |
 
 ## Layout
 
