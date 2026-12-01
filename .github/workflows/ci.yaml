@@ -1,0 +1,54 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+jobs:
+  go:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go test -race ./...
+      - run: GOOS=darwin GOARCH=arm64 go build -o /dev/null .
+  pre-commit:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.PERSONAL_ACCESS_TOKEN || github.token }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: 3.14
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: pre-commit/action@v3.0.1
+        with:
+          extra_args: ${{ env.BASE_SHA && format('--from-ref {0} --to-ref HEAD', env.BASE_SHA) || '--all-files' }}
+        env:
+          SKIP: no-commit-to-branch
+      - if: failure()
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: 'chore: run pre-commit'
