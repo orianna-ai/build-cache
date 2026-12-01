@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/signal"
@@ -17,9 +16,6 @@ import (
 	"github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/cache/llvm"
 	"github.com/orianna-ai/build-cache/store"
-	"github.com/orianna-ai/build-cache/store/memory"
-	"github.com/orianna-ai/build-cache/store/r2"
-	"github.com/orianna-ai/build-cache/store/s3"
 )
 
 func main() {
@@ -36,42 +32,24 @@ func main() {
 	}
 }
 
-// options are the command's flags.
+// options are the flags that every store's command shares.
 type options struct {
-	Bucket         string
-	HTTPAddress    string
-	LLVMSocket     string
-	MaxConnections int
-	Prefix         string
-	R2AccountId    string
-	S3Endpoint     string
-	S3Region       string
-	Store          string
+	HTTPAddress string
+	LLVMSocket  string
 }
 
-// newCommand constructs the `build-cache` command, which serves a store to every build tool it's
-// configured for until it's interrupted.
+// newCommand constructs the `build-cache` command. A store is chosen by its subcommand, which takes
+// that store's configuration as its flags.
 func newCommand(home string) *cobra.Command {
 	options := &options{}
 
 	command := &cobra.Command{
-		Use:   "build-cache",
-		Short: "Serve a remote build cache to Xcode, ccache, Gradle and Bazel",
-		Args:  cobra.NoArgs,
-		RunE: func(command *cobra.Command, args []string) error {
-			return run(command.Context(), options)
-		},
+		Use:          "build-cache",
+		Short:        "Serve a remote build cache to Xcode, ccache, Gradle and Bazel",
 		SilenceUsage: true,
 	}
 
-	flags := command.Flags()
-
-	flags.StringVar(
-		&options.Bucket,
-		"bucket",
-		"",
-		"name of the r2 or s3 bucket to store the cache in",
-	)
+	flags := command.PersistentFlags()
 
 	flags.StringVar(
 		&options.HTTPAddress,
@@ -87,89 +65,18 @@ func newCommand(home string) *cobra.Command {
 		"path of the unix socket to serve the llvm cache on, or empty to not serve it",
 	)
 
-	flags.IntVar(
-		&options.MaxConnections,
-		"max-connections",
-		256,
-		"maximum number of concurrent connections to the r2 or s3 bucket",
-	)
-
-	flags.StringVar(
-		&options.Prefix,
-		"prefix",
-		"",
-		"prefix of every key in the bucket, so several caches can share it",
-	)
-
-	flags.StringVar(
-		&options.R2AccountId,
-		"r2-account-id",
-		"a5fd65c096720c242cfdc94b9deabeb1", // orianna
-		"cloudflare account id of the r2 bucket",
-	)
-
-	flags.StringVar(
-		&options.S3Endpoint,
-		"s3-endpoint",
-		"",
-		"url of a service that speaks s3's api to use instead of aws",
-	)
-
-	flags.StringVar(
-		&options.S3Region,
-		"s3-region",
-		"",
-		"region of the s3 bucket, or empty to use the environment's",
-	)
-
-	flags.StringVar(
-		&options.Store,
-		"store",
-		"r2",
-		"where to store the cache: memory, r2 or s3",
+	command.AddCommand(
+		newMemoryCommand(options),
+		newR2Command(options),
+		newS3Command(options),
 	)
 
 	return command
 }
 
-// run serves a store to every build tool in `options` until `ctx` is done.
-func run(ctx context.Context, options *options) error {
-	if options.Store != "memory" && options.Bucket == "" {
-		return errors.New("--bucket is required")
-	}
-
+// serve serves `s` to every build tool in `options` until `ctx` is done.
+func serve(ctx context.Context, options *options, s store.Store) error {
 	logger, err := zap.NewProduction()
-	if err != nil {
-		return err
-	}
-
-	var s store.Store
-
-	switch options.Store {
-	case "memory":
-		s = memory.NewStore(memory.Config{})
-
-	case "r2":
-		s, err = r2.NewStore(ctx, r2.Config{
-			AccountId:      options.R2AccountId,
-			Bucket:         options.Bucket,
-			MaxConnections: options.MaxConnections,
-			Prefix:         options.Prefix,
-		})
-
-	case "s3":
-		s, err = s3.NewStore(ctx, s3.Config{
-			Bucket:         options.Bucket,
-			Endpoint:       options.S3Endpoint,
-			MaxConnections: options.MaxConnections,
-			Prefix:         options.Prefix,
-			Region:         options.S3Region,
-		})
-
-	default:
-		err = fmt.Errorf("%q is not a store", options.Store)
-	}
-
 	if err != nil {
 		return err
 	}

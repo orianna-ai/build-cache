@@ -14,25 +14,24 @@ go install github.com/orianna-ai/build-cache@latest
 
 ## Run
 
-R2 and S3 credentials come from the standard AWS environment variables.
+Pick a store with a subcommand, and configure it with that subcommand's flags. R2 and S3
+credentials come from the standard AWS environment variables.
 
 ```sh
-AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... build-cache \
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... build-cache r2 \
 	--bucket omni-cache \
 	--prefix orianna-ai/orianna
 ```
 
-| Flag | Default | |
-|---|---|---|
-| `--store` | `r2` | Where to store the cache: `memory`, `r2` or `s3`. |
-| `--bucket` | | R2 or S3 bucket to store the cache in. |
-| `--prefix` | | Prefix of every key, so several caches can share a bucket. |
-| `--max-connections` | `256` | Concurrent connections to the bucket. |
-| `--r2-account-id` | orianna | Cloudflare account of the R2 bucket. |
-| `--s3-endpoint` | AWS | URL of a service that speaks S3's API. |
-| `--s3-region` | environment | Region of the S3 bucket. |
-| `--http-address` | `127.0.0.1:12321` | Address of the HTTP cache; empty to turn it off. |
-| `--llvm-socket` | `~/.build-cache/llvm.sock` | Socket of the LLVM cache; empty to turn it off. |
+| Command | Flags |
+|---|---|
+| `build-cache memory` | |
+| `build-cache r2` | `--bucket` (required), `--prefix`, `--account-id`, `--max-connections` |
+| `build-cache s3` | `--bucket` (required), `--prefix`, `--endpoint`, `--region`, `--max-connections` |
+
+Every command also takes `--http-address` (default `127.0.0.1:12321`) and `--llvm-socket` (default
+`~/.build-cache/llvm.sock`), either of which can be empty to turn that cache off. Run any command
+with `--help` for details.
 
 ## Layout
 
