@@ -56,7 +56,7 @@ flowchart LR
   cacheA <--> bucket
 ```
 
-build-cache runs on every build machine, next to the build, and talks to the bucket directly:
+Each build machine runs its own build-cache, which reads and writes the bucket directly. This means:
 
 - **No cache server to run.** There's nothing to deploy, scale or keep up between the build machines
   and the bucket, so adding build machines adds no load anywhere but the bucket.
