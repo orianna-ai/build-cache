@@ -15,10 +15,12 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// fakeS3 is just enough of S3's path-style API to store, read and delete objects.
+// fakeS3 is just enough of S3's path-style API to store, read and delete objects. It rejects its
+// first `throttled` uploads with a 429, like R2 does under load.
 type fakeS3 struct {
-	mutex   sync.Mutex
-	objects map[string][]byte
+	mutex     sync.Mutex
+	objects   map[string][]byte
+	throttled int
 }
 
 func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -30,6 +32,14 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	switch request.Method {
 	case http.MethodPut:
 		body, _ := io.ReadAll(request.Body)
+
+		if f.throttled > 0 {
+			f.throttled--
+			writer.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(writer, "<Error><Code>ServiceUnavailable</Code></Error>")
+			return
+		}
+
 		f.objects[request.URL.Path] = body
 
 	case http.MethodDelete:
@@ -71,8 +81,7 @@ func newFakeS3(t *testing.T) (*Store, *fakeS3) {
 }
 
 // TestStore checks that entries round-trip through S3 under the prefix, and that a missing entry is
-// `ErrNotFound` rather than an error. It puts a body that can't be rewound, which only works because
-// the payload isn't signed.
+// `ErrNotFound` rather than an error.
 func TestStore(t *testing.T) {
 	ctx := context.Background()
 	s, fake := newFakeS3(t)
@@ -124,6 +133,32 @@ func TestStore(t *testing.T) {
 
 	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v from get after delete, want store.ErrNotFound", err)
+	}
+}
+
+// TestPutRetriesThrottledUploads checks that an upload R2 rejects with a 429 is retried, which
+// needs a body the SDK can rewind, whether or not the caller's body could be.
+func TestPutRetriesThrottledUploads(t *testing.T) {
+	bodies := map[string]func() io.Reader{
+		"rewindable": func() io.Reader { return strings.NewReader("hello world") },
+		"stream": func() io.Reader {
+			return io.MultiReader(strings.NewReader("hello "), strings.NewReader("world"))
+		},
+	}
+
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			s, fake := newFakeS3(t)
+			fake.throttled = 1
+
+			if err := s.Put(context.Background(), "key", body(), 11); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := string(fake.objects["/bucket/owner/name/key"]); got != "hello world" {
+				t.Fatalf("got %q, want %q", got, "hello world")
+			}
+		})
 	}
 }
 
