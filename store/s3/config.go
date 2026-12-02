@@ -21,6 +21,13 @@ type Config struct {
 	// entries.
 	Prefix string
 
+	// ReadEndpoint is the URL of a server that serves the bucket's objects over plain HTTP, such as
+	// an R2 bucket's custom domain behind Cloudflare's cache. Reads go there first, with the
+	// secret access key in an `x-build-cache-key` header for the server to check, and fall back
+	// to the S3 API if it fails. Writes always go to the S3 API. The default is to read from the
+	// S3 API too.
+	ReadEndpoint string
+
 	// Region is the bucket's region. The default is the environment's.
 	Region string
 }

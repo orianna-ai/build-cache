@@ -190,3 +190,128 @@ func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
 		t.Fatalf("got ForceAttemptHTTP2 false, want true")
 	}
 }
+
+// fakeReadEndpoint serves `objects` over plain HTTP, the way an R2 bucket's custom domain does, to
+// requests whose `x-build-cache-key` is `key`, and rejects the rest with a 403 like a WAF rule.
+type fakeReadEndpoint struct {
+	key      string
+	objects  map[string][]byte
+	requests int
+}
+
+func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	f.requests++
+
+	if request.Header.Get("x-build-cache-key") != f.key {
+		writer.WriteHeader(http.StatusForbidden)
+		return
+	}
+
+	object, found := f.objects["/bucket"+request.URL.Path]
+	if !found {
+		writer.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	writer.Header().Set("Content-Length", strconv.Itoa(len(object)))
+
+	if request.Method == http.MethodGet {
+		_, _ = writer.Write(object)
+	}
+}
+
+func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEndpoint) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "access-key-id")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret-access-key")
+
+	fake := &fakeS3{objects: map[string][]byte{}}
+	read := &fakeReadEndpoint{key: key, objects: fake.objects}
+
+	s3Server := httptest.NewServer(fake)
+	t.Cleanup(s3Server.Close)
+
+	readServer := httptest.NewServer(read)
+	t.Cleanup(readServer.Close)
+
+	s, err := NewStore(context.Background(), Config{
+		Bucket:       "bucket",
+		Endpoint:     s3Server.URL,
+		Prefix:       "owner/name",
+		ReadEndpoint: readServer.URL + "/",
+		Region:       "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return s, fake, read
+}
+
+// TestReadEndpoint checks that reads go to the read endpoint with the secret access key, and that
+// its misses are misses.
+func TestReadEndpoint(t *testing.T) {
+	ctx := context.Background()
+	s, fake, read := newFakeReadEndpoint(t, "secret-access-key")
+
+	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v from get, want store.ErrNotFound", err)
+	}
+
+	fake.objects["/bucket/owner/name/key"] = []byte("hello world")
+
+	size, err := s.Stat(ctx, "key")
+	if err != nil || size != 11 {
+		t.Fatalf("got %d, %v from stat, want 11", size, err)
+	}
+
+	reader, size, err := s.Get(ctx, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(data, []byte("hello world")) || size != 11 {
+		t.Fatalf("got %q (%d bytes), want %q", data, size, "hello world")
+	}
+
+	if read.requests != 3 {
+		t.Fatalf("got %d requests to the read endpoint, want 3", read.requests)
+	}
+}
+
+// TestReadEndpointFallsBack checks that a read the read endpoint rejects is read from the S3 API.
+func TestReadEndpointFallsBack(t *testing.T) {
+	ctx := context.Background()
+	s, fake, read := newFakeReadEndpoint(t, "another-key")
+
+	fake.objects["/bucket/owner/name/key"] = []byte("hello world")
+
+	size, err := s.Stat(ctx, "key")
+	if err != nil || size != 11 {
+		t.Fatalf("got %d, %v from stat, want 11", size, err)
+	}
+
+	reader, _, err := s.Get(ctx, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(data, []byte("hello world")) {
+		t.Fatalf("got %q, want %q", data, "hello world")
+	}
+
+	if read.requests != 2 {
+		t.Fatalf("got %d requests to the read endpoint, want 2", read.requests)
+	}
+}

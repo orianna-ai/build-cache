@@ -3,10 +3,13 @@ package s3
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -28,6 +31,12 @@ type Store struct {
 	// Prefix is prepended to every key, so several repositories can share a bucket without sharing
 	// entries.
 	Prefix string
+
+	// ReadEndpoint is where entries are read from before the S3 API is tried, if it's set.
+	ReadEndpoint string
+
+	readClient *http.Client
+	readKey    string
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -61,9 +70,26 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	})
 
 	store := &Store{
-		Bucket: config.Bucket,
-		Client: client,
-		Prefix: config.Prefix,
+		Bucket:       config.Bucket,
+		Client:       client,
+		Prefix:       config.Prefix,
+		ReadEndpoint: strings.TrimSuffix(config.ReadEndpoint, "/"),
+	}
+
+	if store.ReadEndpoint != "" {
+		credentials, err := awsConfig.Credentials.Retrieve(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		// Compression stays off so a response's `Content-Length` is the entry's size.
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DisableCompression = true
+		transport.MaxConnsPerHost = config.MaxConnections
+		transport.MaxIdleConnsPerHost = config.MaxConnections
+
+		store.readClient = &http.Client{Transport: transport}
+		store.readKey = credentials.SecretAccessKey
 	}
 
 	return store, nil
@@ -84,8 +110,16 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 }
 
 // Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It's a single
-// `GetObject`, so a hit and a miss each cost one request.
+// request to the read endpoint or a single `GetObject`, so a hit and a miss each cost one request,
+// unless the read endpoint fails and it falls back to the S3 API.
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	if s.ReadEndpoint != "" {
+		body, size, err := s.read(ctx, http.MethodGet, key)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return body, size, err
+		}
+	}
+
 	output, err := s.Client.GetObject(ctx, &awss3.GetObjectInput{
 		Bucket: aws.String(s.Bucket),
 		Key:    aws.String(s.key(key)),
@@ -140,6 +174,17 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 
 // Stat returns the size of the object at `key`, or `store.ErrNotFound` if there's none.
 func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
+	if s.ReadEndpoint != "" {
+		body, size, err := s.read(ctx, http.MethodHead, key)
+		if err == nil {
+			body.Close()
+		}
+
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return size, err
+		}
+	}
+
 	output, err := s.Client.HeadObject(ctx, &awss3.HeadObjectInput{
 		Bucket: aws.String(s.Bucket),
 		Key:    aws.String(s.key(key)),
@@ -152,6 +197,37 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 	}
 
 	return aws.ToInt64(output.ContentLength), nil
+}
+
+// read requests the object at `key` from the read endpoint. A `404 Not Found` is
+// `store.ErrNotFound`, and any other failure is an error the caller falls back to the S3 API on.
+func (s *Store) read(ctx context.Context, method string, key string) (io.ReadCloser, int64, error) {
+	location := s.ReadEndpoint + (&url.URL{Path: "/" + s.key(key)}).EscapedPath()
+
+	request, err := http.NewRequestWithContext(ctx, method, location, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	request.Header.Set("x-build-cache-key", s.readKey)
+
+	response, err := s.readClient.Do(request)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	switch {
+	case response.StatusCode == http.StatusOK && response.ContentLength >= 0:
+		return response.Body, response.ContentLength, nil
+
+	case response.StatusCode == http.StatusNotFound:
+		response.Body.Close()
+		return nil, 0, store.ErrNotFound
+
+	default:
+		response.Body.Close()
+		return nil, 0, fmt.Errorf("%s %s: %s", method, location, response.Status)
+	}
 }
 
 func (s *Store) key(key string) string {
