@@ -44,8 +44,6 @@ build-cache serve s3 --bucket my-build-cache --endpoint https://<account>.r2.clo
 
 ## How it works
 
-build-cache runs on every build machine, next to the build, and talks to the bucket directly:
-
 ```mermaid
 flowchart LR
   subgraph machineB["build machine B"]
@@ -57,6 +55,8 @@ flowchart LR
   cacheB <--> bucket[("S3-compatible bucket")]
   cacheA <--> bucket
 ```
+
+build-cache runs on every build machine, next to the build, and talks to the bucket directly:
 
 - **No cache server to run.** There's nothing to deploy, scale or keep up between the build machines
   and the bucket, so adding build machines adds no load anywhere but the bucket.
