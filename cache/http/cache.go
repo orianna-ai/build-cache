@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -55,10 +54,11 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
-// writes it, and `DELETE` removes it. A `GET` of Turborepo's `/v8/artifacts/status` reports remote
-// caching as enabled, which Turborepo otherwise warns is unavailable.
+// writes it, and `DELETE` removes it. A `GET` of `/turbo/v8/artifacts/status`, Turborepo's status
+// check under the path `setup turbo` points it at, reports remote caching as enabled, which
+// Turborepo otherwise warns is unavailable.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/v8/artifacts/status") {
+	if request.Method == http.MethodGet && request.URL.Path == "/turbo/v8/artifacts/status" {
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(writer, `{"status":"enabled"}`)
 		return
