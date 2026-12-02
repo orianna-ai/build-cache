@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -99,10 +100,30 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return output.Body, aws.ToInt64(output.ContentLength), nil
 }
 
-// Put streams `body` to the bucket. The SDK would otherwise read the whole body to sign its
-// SHA-256 before sending it, which a stream can't be rewound for, so the payload is sent unsigned.
-// TLS still protects it in transit.
+// Put streams `body` to the bucket. The payload is sent unsigned, so the SDK doesn't read the whole
+// body to sign its SHA-256 before sending it. TLS still protects it in transit. The SDK retries a
+// failed upload, such as one R2 rejects with a 429, by rewinding the body, so a body that can't be
+// rewound is spooled to a temporary file first.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	if _, ok := body.(io.ReadSeeker); !ok {
+		file, err := os.CreateTemp("", "build-cache-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+
+		if _, err := io.CopyN(file, body, size); err != nil {
+			return err
+		}
+
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+
+		body = file
+	}
+
 	_, err := s.Client.PutObject(
 		ctx,
 		&awss3.PutObjectInput{

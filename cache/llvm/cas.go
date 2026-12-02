@@ -241,13 +241,14 @@ func (c *casService) read(reader io.Reader, size int64, writeToDisk bool) (*casv
 
 // store writes an object with `references` and the data in `blob`, and returns its id. The data is
 // streamed from its file if Xcode sent a path rather than the bytes, which it's read twice for:
-// once to hash it, because the id is the key it's stored under, and once to store it.
+// once to hash it, because the id is the key it's stored under, and once to store it. The object is
+// passed to the store as a reader it can rewind, so a failed upload can be retried.
 func (c *casService) store(
 	ctx context.Context,
 	references []casId,
 	blob *casv1.CASBytes,
 ) (casId, error) {
-	var data io.ReadSeeker
+	var data io.ReaderAt
 	var dataSize int64
 
 	switch contents := blob.GetContents().(type) {
@@ -275,30 +276,46 @@ func (c *casService) store(
 	}
 
 	header := encodeHeader(references, dataSize)
+	object := io.NewSectionReader(objectReader{header, data}, 0, int64(len(header))+dataSize)
 
 	hasher := blake3.New()
 
-	if _, err := io.Copy(hasher, io.MultiReader(bytes.NewReader(header), data)); err != nil {
+	if _, err := io.Copy(hasher, object); err != nil {
 		return casId{}, err
 	}
 
-	if _, err := data.Seek(0, io.SeekStart); err != nil {
+	if _, err := object.Seek(0, io.SeekStart); err != nil {
 		return casId{}, err
 	}
 
 	id := casId(hasher.Sum(nil))
 
-	err := c.Store.Put(
-		ctx,
-		objectKey(id),
-		io.MultiReader(bytes.NewReader(header), io.LimitReader(data, dataSize)),
-		int64(len(header))+dataSize,
-	)
-	if err != nil {
+	if err := c.Store.Put(ctx, objectKey(id), object, object.Size()); err != nil {
 		return id, err
 	}
 
 	return id, nil
+}
+
+// objectReader reads an object as its header followed by its data.
+type objectReader struct {
+	header []byte
+	data   io.ReaderAt
+}
+
+func (r objectReader) ReadAt(p []byte, offset int64) (int, error) {
+	n := 0
+
+	if offset < int64(len(r.header)) {
+		n = copy(p, r.header[offset:])
+		if n == len(p) {
+			return n, nil
+		}
+	}
+
+	m, err := r.data.ReadAt(p[n:], offset+int64(n)-int64(len(r.header)))
+
+	return n + m, err
 }
 
 // encodeHeader encodes everything that's stored before an object's data.
