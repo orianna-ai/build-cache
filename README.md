@@ -1,7 +1,7 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro and Nx, backed by any
-S3-compatible store.
+A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro, Nx and Turborepo, backed
+by any S3-compatible store.
 
 ## Getting started
 
@@ -15,15 +15,17 @@ go install github.com/orianna-ai/build-cache@latest
 curl -fsSL "https://github.com/orianna-ai/build-cache/releases/latest/download/build-cache-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C /usr/local/bin build-cache
 ```
 
-Point your build tools at the cache, one at a time or all at once with `setup all`:
+Point your build tools at the cache:
 
 ```sh
+eval "$(build-cache setup all)"
 eval "$(build-cache setup bazel)"
 eval "$(build-cache setup ccache)"
 eval "$(build-cache setup gradle)"
 eval "$(build-cache setup metro)"
 eval "$(build-cache setup nx)"
 eval "$(build-cache setup sccache)"
+eval "$(build-cache setup turbo)"
 eval "$(build-cache setup xcode)"
 ```
 

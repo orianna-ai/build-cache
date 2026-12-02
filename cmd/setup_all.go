@@ -32,6 +32,7 @@ func setupAll(httpAddress string, llvmSocket string) (string, error) {
 		func() (string, error) { return setupMetro(httpAddress) },
 		func() (string, error) { return setupNx(httpAddress) },
 		func() (string, error) { return setupSccache(httpAddress) },
+		func() (string, error) { return setupTurbo(httpAddress) },
 		func() (string, error) { return setupXcode(llvmSocket) },
 	}
 

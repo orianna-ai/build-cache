@@ -18,8 +18,8 @@ import (
 
 // Cache is an HTTP cache: `GET` and `HEAD` read an entry, `PUT` writes one, and `DELETE` removes
 // one, with the request path as its key. That's the protocol of ccache's `http` remote storage,
-// Gradle's HTTP build cache, Bazel's HTTP remote cache and Nx's self-hosted remote cache, so one
-// cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
+// Gradle's HTTP build cache, Bazel's HTTP remote cache, Nx's self-hosted remote cache and
+// Turborepo's remote cache, so one cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
 // store error is a `502 Bad Gateway`, which clients report and then build without the cache,
 // except Nx, which fails the task.
 type Cache struct {
@@ -54,8 +54,16 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
-// writes it, and `DELETE` removes it.
+// writes it, and `DELETE` removes it. A `GET` of `/turbo/v8/artifacts/status`, Turborepo's status
+// check under the path `setup turbo` points it at, reports remote caching as enabled, which
+// Turborepo otherwise warns is unavailable.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method == http.MethodGet && request.URL.Path == "/turbo/v8/artifacts/status" {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"status":"enabled"}`)
+		return
+	}
+
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
 	var err error

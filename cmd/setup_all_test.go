@@ -33,7 +33,7 @@ func TestSetupAll(t *testing.T) {
 		}
 	}
 
-	commandScript := script + `printf '%s\n' "$CCACHE_REMOTE_STORAGE" "$EXPO_OVERRIDE_METRO_CONFIG" "$NX_SELF_HOSTED_REMOTE_CACHE_SERVER" "$SCCACHE_CONF" "$XCODE_XCCONFIG_FILE"`
+	commandScript := script + `printf '%s\n' "$CCACHE_REMOTE_STORAGE" "$EXPO_OVERRIDE_METRO_CONFIG" "$NX_SELF_HOSTED_REMOTE_CACHE_SERVER" "$SCCACHE_CONF" "$TURBO_API" "$TURBO_TEAM" "$TURBO_TOKEN" "$XCODE_XCCONFIG_FILE"`
 
 	command := exec.Command("/bin/sh", "-c", commandScript)
 	command.Env = []string{"XCODE_XCCONFIG_FILE=/custom.xcconfig"}
@@ -48,6 +48,9 @@ func TestSetupAll(t *testing.T) {
 		filepath.Join(home, ".build-cache", "metro.config.js"),
 		"http://127.0.0.1:12321/nx",
 		filepath.Join(home, ".build-cache", "sccache.toml"),
+		"http://127.0.0.1:12321/turbo",
+		"build-cache",
+		"build-cache",
 		"/custom.xcconfig",
 	}
 
