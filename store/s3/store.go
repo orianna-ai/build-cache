@@ -3,10 +3,13 @@ package s3
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -19,15 +22,9 @@ import (
 
 // Store is a `store.Store` backed by an S3 bucket, or a bucket in a service that speaks S3's API.
 type Store struct {
-	// Bucket is the name of the bucket.
-	Bucket string
-
-	// Client is the client the bucket is reached through.
-	Client *awss3.Client
-
-	// Prefix is prepended to every key, so several repositories can share a bucket without sharing
-	// entries.
-	Prefix string
+	s3Client   *awss3.Client
+	config     Config
+	readClient *http.Client
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -53,17 +50,27 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		return nil, err
 	}
 
-	client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
 		if config.Endpoint != "" {
 			options.BaseEndpoint = aws.String(config.Endpoint)
 			options.UsePathStyle = true
 		}
 	})
 
+	config.ReadEndpoint = strings.TrimSuffix(config.ReadEndpoint, "/")
+
 	store := &Store{
-		Bucket: config.Bucket,
-		Client: client,
-		Prefix: config.Prefix,
+		s3Client: s3Client,
+		config:   config,
+	}
+
+	if config.ReadEndpoint != "" {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DisableCompression = true
+		transport.MaxConnsPerHost = config.MaxConnections
+		transport.MaxIdleConnsPerHost = config.MaxConnections
+
+		store.readClient = &http.Client{Transport: transport}
 	}
 
 	return store, nil
@@ -71,8 +78,8 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 
 // Delete deletes the object at `key`, if there is one.
 func (s *Store) Delete(ctx context.Context, key string) error {
-	_, err := s.Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
-		Bucket: aws.String(s.Bucket),
+	_, err := s.s3Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
+		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
@@ -84,10 +91,18 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 }
 
 // Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It's a single
-// `GetObject`, so a hit and a miss each cost one request.
+// request to the read endpoint or a single `GetObject`, so a hit and a miss each cost one request,
+// unless the read endpoint fails and it falls back to the S3 API.
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	output, err := s.Client.GetObject(ctx, &awss3.GetObjectInput{
-		Bucket: aws.String(s.Bucket),
+	if s.config.ReadEndpoint != "" {
+		body, size, err := s.read(ctx, http.MethodGet, key)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return body, size, err
+		}
+	}
+
+	output, err := s.s3Client.GetObject(ctx, &awss3.GetObjectInput{
+		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
@@ -124,11 +139,11 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 		body = file
 	}
 
-	_, err := s.Client.PutObject(
+	_, err := s.s3Client.PutObject(
 		ctx,
 		&awss3.PutObjectInput{
 			Body:          body,
-			Bucket:        aws.String(s.Bucket),
+			Bucket:        aws.String(s.config.Bucket),
 			ContentLength: aws.Int64(size),
 			Key:           aws.String(s.key(key)),
 		},
@@ -140,8 +155,19 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 
 // Stat returns the size of the object at `key`, or `store.ErrNotFound` if there's none.
 func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
-	output, err := s.Client.HeadObject(ctx, &awss3.HeadObjectInput{
-		Bucket: aws.String(s.Bucket),
+	if s.config.ReadEndpoint != "" {
+		body, size, err := s.read(ctx, http.MethodHead, key)
+		if err == nil {
+			body.Close()
+		}
+
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return size, err
+		}
+	}
+
+	output, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
+		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
@@ -154,8 +180,41 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 	return aws.ToInt64(output.ContentLength), nil
 }
 
+// read requests the object at `key` from the read endpoint. A `404 Not Found` is
+// `store.ErrNotFound`, and any other failure is an error the caller falls back to the S3 API on.
+func (s *Store) read(ctx context.Context, method string, key string) (io.ReadCloser, int64, error) {
+	location := s.config.ReadEndpoint + (&url.URL{Path: "/" + s.key(key)}).EscapedPath()
+
+	request, err := http.NewRequestWithContext(ctx, method, location, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	for name, value := range s.config.ReadHeaders {
+		request.Header.Set(name, value)
+	}
+
+	response, err := s.readClient.Do(request)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	switch {
+	case response.StatusCode == http.StatusOK && response.ContentLength >= 0:
+		return response.Body, response.ContentLength, nil
+
+	case response.StatusCode == http.StatusNotFound:
+		response.Body.Close()
+		return nil, 0, store.ErrNotFound
+
+	default:
+		response.Body.Close()
+		return nil, 0, fmt.Errorf("%s %s: %s", method, location, response.Status)
+	}
+}
+
 func (s *Store) key(key string) string {
-	return path.Join(s.Prefix, key)
+	return path.Join(s.config.Prefix, key)
 }
 
 // isNotFound reports whether an S3 request failed because there's no object at its key. It goes by

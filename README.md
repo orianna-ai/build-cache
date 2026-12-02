@@ -39,7 +39,12 @@ export AWS_SECRET_ACCESS_KEY=...
 build-cache serve s3 --bucket my-build-cache
 
 # r2
-build-cache serve s3 --bucket my-build-cache --endpoint https://<account>.r2.cloudflarestorage.com --region auto
+build-cache serve s3 \
+  --bucket my-build-cache \
+  --endpoint https://<account>.r2.cloudflarestorage.com \
+  --region auto \
+  --read-endpoint https://build-cache.example.com \
+  --read-headers x-build-cache-key=...
 ```
 
 ## How it works
