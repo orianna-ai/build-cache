@@ -80,7 +80,6 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	}
 
 	if store.ReadEndpoint != "" {
-		// Compression stays off so a response's `Content-Length` is the entry's size.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.DisableCompression = true
 		transport.MaxConnsPerHost = config.MaxConnections
