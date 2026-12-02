@@ -175,9 +175,9 @@ func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	httpClient, ok := s.Client.Options().HTTPClient.(interface{ GetTransport() *http.Transport })
+	httpClient, ok := s.client.Options().HTTPClient.(interface{ GetTransport() *http.Transport })
 	if !ok {
-		t.Fatalf("got http client %T, want one with a transport", s.Client.Options().HTTPClient)
+		t.Fatalf("got http client %T, want one with a transport", s.client.Options().HTTPClient)
 	}
 
 	transport := httpClient.GetTransport()
