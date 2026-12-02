@@ -22,7 +22,7 @@ import (
 
 // Store is a `store.Store` backed by an S3 bucket, or a bucket in a service that speaks S3's API.
 type Store struct {
-	client     *awss3.Client
+	s3Client   *awss3.Client
 	config     Config
 	readClient *http.Client
 }
@@ -50,7 +50,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		return nil, err
 	}
 
-	client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
 		if config.Endpoint != "" {
 			options.BaseEndpoint = aws.String(config.Endpoint)
 			options.UsePathStyle = true
@@ -60,8 +60,8 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	config.ReadEndpoint = strings.TrimSuffix(config.ReadEndpoint, "/")
 
 	store := &Store{
-		client: client,
-		config: config,
+		s3Client: s3Client,
+		config:   config,
 	}
 
 	if config.ReadEndpoint != "" {
@@ -78,7 +78,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 
 // Delete deletes the object at `key`, if there is one.
 func (s *Store) Delete(ctx context.Context, key string) error {
-	_, err := s.client.DeleteObject(ctx, &awss3.DeleteObjectInput{
+	_, err := s.s3Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
@@ -101,7 +101,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		}
 	}
 
-	output, err := s.client.GetObject(ctx, &awss3.GetObjectInput{
+	output, err := s.s3Client.GetObject(ctx, &awss3.GetObjectInput{
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
@@ -139,7 +139,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 		body = file
 	}
 
-	_, err := s.client.PutObject(
+	_, err := s.s3Client.PutObject(
 		ctx,
 		&awss3.PutObjectInput{
 			Body:          body,
@@ -166,7 +166,7 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 		}
 	}
 
-	output, err := s.client.HeadObject(ctx, &awss3.HeadObjectInput{
+	output, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
