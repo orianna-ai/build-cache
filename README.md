@@ -71,11 +71,15 @@ flowchart LR
 ## Making changes
 
 ```sh
+# build
 go build ./...
-go test ./...
-go generate ./api  # after changing the protos
-```
 
-To release, push a `vX.Y.Z` tag on `main`. The release workflow builds macOS and Linux binaries with
-[GoReleaser](https://goreleaser.com) and publishes them on
-[Releases](https://github.com/orianna-ai/build-cache/releases).
+# test
+go test ./...
+
+# protoc
+go generate ./api
+
+# release
+git fetch origin main && git tag vX.Y.Z origin/main && git push origin vX.Y.Z
+```
