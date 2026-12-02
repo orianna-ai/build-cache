@@ -1,8 +1,12 @@
 package cmd
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -10,10 +14,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
 	httpcache "github.com/orianna-ai/build-cache/cache/http"
+	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
@@ -66,7 +72,7 @@ func TestRunCached(t *testing.T) {
 		t.Fatalf("got %v, want exit status 3", err)
 	}
 
-	if err := restoreArtifact(ctx, address, "failed", filepath.Join(dir, "restored")); err == nil {
+	if err := restoreOutput(ctx, address, "failed", filepath.Join(dir, "restored")); err == nil {
 		t.Fatal("got the failed command's output saved, want nothing saved")
 	}
 
@@ -78,4 +84,351 @@ func TestRunCached(t *testing.T) {
 	if _, err := os.Stat(unreachable); err != nil {
 		t.Fatalf("got %v, want the command to run without a cache", err)
 	}
+}
+
+// TestSaveOutput checks that a directory, with a nested executable and a symlink, and a single
+// file are stored as tarballs of entries relative to the saved path, with their modes and
+// modification times to the nanosecond.
+func TestSaveOutput(t *testing.T) {
+	store := memory.NewStore(memory.Config{})
+
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: zap.NewNop(),
+		Store:  store,
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	writeFile := func(file string, contents string, mode os.FileMode) {
+		t.Helper()
+
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(file, []byte(contents), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := filepath.Join(dir, "App.app")
+	writeFile(filepath.Join(app, "Info.plist"), "plist", 0o644)
+	writeFile(filepath.Join(app, "Frameworks", "Lib"), "lib", 0o755)
+
+	if err := os.Symlink("Frameworks/Lib", filepath.Join(app, "Lib")); err != nil {
+		t.Fatal(err)
+	}
+
+	apk := filepath.Join(dir, "app.apk")
+	writeFile(apk, "apk", 0o644)
+
+	modTime := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+
+	for _, file := range []string{
+		filepath.Join(app, "Info.plist"),
+		filepath.Join(app, "Frameworks", "Lib"),
+		filepath.Join(app, "Frameworks"),
+		app,
+		apk,
+	} {
+		if err := os.Chtimes(file, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := saveOutput(ctx, address, "ios", app); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := saveOutput(ctx, address, "android", apk); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := saveOutput(ctx, address, "missing", filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("got nil error saving a missing path, want one")
+	}
+
+	tests := []struct {
+		key  string
+		want []string
+	}{
+		{key: "ios", want: []string{
+			"./ dir 755",
+			"./Frameworks/ dir 755",
+			"./Frameworks/Lib file 755 lib",
+			"./Info.plist file 644 plist",
+			"./Lib symlink Frameworks/Lib",
+		}},
+		{key: "android", want: []string{
+			". file 644 apk",
+		}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.key, func(t *testing.T) {
+			body, _, err := store.Get(ctx, "http/run/"+test.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.Close()
+
+			got := readTestOutput(t, body, modTime)
+
+			if len(got) != len(test.want) {
+				t.Fatalf("got entries %q, want %q", got, test.want)
+			}
+
+			for i := range got {
+				if got[i] != test.want[i] {
+					t.Fatalf("got entries %q, want %q", got, test.want)
+				}
+			}
+		})
+	}
+}
+
+func readTestOutput(t *testing.T, reader io.Reader, modTime time.Time) []string {
+	t.Helper()
+
+	gzipReader, err := gzip.NewReader(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tarReader := tar.NewReader(gzipReader)
+	entries := []string{}
+
+	for {
+		header, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			return entries
+		} else if err != nil {
+			t.Fatal(err)
+		}
+
+		mode := header.FileInfo().Mode().Perm()
+
+		if header.Typeflag != tar.TypeSymlink && !header.ModTime.Equal(modTime) {
+			t.Fatalf("got modification time %v for %s, want %v", header.ModTime, header.Name, modTime)
+		}
+
+		switch header.Typeflag {
+		case tar.TypeDir:
+			entries = append(entries, fmt.Sprintf("%s dir %o", header.Name, mode))
+
+		case tar.TypeReg:
+			contents, err := io.ReadAll(tarReader)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			entries = append(entries, fmt.Sprintf("%s file %o %s", header.Name, mode, contents))
+
+		case tar.TypeSymlink:
+			entries = append(entries, header.Name+" symlink "+header.Linkname)
+		}
+	}
+}
+
+// TestRestoreOutput restores stored directories and files over what's at the target path, with
+// their modes and modification times, and checks that a missing key, a corrupt download or an
+// output that reaches outside its root leaves the path alone.
+func TestRestoreOutput(t *testing.T) {
+	memoryStore := memory.NewStore(memory.Config{})
+
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: zap.NewNop(),
+		Store:  memoryStore,
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	putTestOutput(t, memoryStore, "ios", []testEntry{
+		{name: "./", mode: 0o755, kind: tar.TypeDir},
+		{name: "./Frameworks/", mode: 0o755, kind: tar.TypeDir},
+		{name: "./Frameworks/Lib", mode: 0o755, kind: tar.TypeReg, contents: "lib"},
+		{name: "./Info.plist", mode: 0o644, kind: tar.TypeReg, contents: "plist"},
+		{name: "./Lib", kind: tar.TypeSymlink, link: "Frameworks/Lib"},
+	})
+	android := buildTestOutput(t, []testEntry{
+		{name: ".", mode: 0o644, kind: tar.TypeReg, contents: "apk"},
+	})
+	putTestBytes(t, memoryStore, "android", android)
+
+	corrupt := bytes.Clone(android)
+	corrupt[len(corrupt)-8] ^= 0xff
+	putTestBytes(t, memoryStore, "corrupt", corrupt)
+
+	putTestOutput(t, memoryStore, "escape", []testEntry{
+		{name: "./", mode: 0o755, kind: tar.TypeDir},
+		{name: "./out", kind: tar.TypeSymlink, link: dir},
+		{name: "./out/escaped", mode: 0o644, kind: tar.TypeReg, contents: "escaped"},
+	})
+
+	app := filepath.Join(dir, "restored", "App.app")
+
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(app, "stale"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := restoreOutput(ctx, address, "ios", app); err != nil {
+		t.Fatal(err)
+	}
+
+	assertTestFile(t, filepath.Join(app, "Info.plist"), "plist", 0o644)
+	assertTestFile(t, filepath.Join(app, "Lib"), "lib", 0o755)
+	assertTestModTime(t, app)
+	assertTestModTime(t, filepath.Join(app, "Frameworks"))
+
+	if _, err := os.Stat(filepath.Join(app, "stale")); !os.IsNotExist(err) {
+		t.Fatalf("got %v for the stale file, want it removed", err)
+	}
+
+	apk := filepath.Join(dir, "restored", "app.apk")
+
+	if err := restoreOutput(ctx, address, "android", apk); err != nil {
+		t.Fatal(err)
+	}
+
+	assertTestFile(t, apk, "apk", 0o644)
+
+	if err := restoreOutput(ctx, address, "missing", filepath.Join(dir, "restored", "missing")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
+	}
+
+	for _, key := range []string{"missing", "corrupt", "escape"} {
+		target := filepath.Join(dir, "restored", key)
+
+		if err := restoreOutput(ctx, address, key, target); err == nil {
+			t.Fatalf("got nil error restoring %s, want one", key)
+		}
+
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			t.Fatalf("got %v for %s's path, want nothing there", err, key)
+		}
+	}
+
+	if _, err := os.Lstat(filepath.Join(dir, "escaped")); !os.IsNotExist(err) {
+		t.Fatalf("got %v for a file outside the output, want nothing there", err)
+	}
+
+	entries, err := os.ReadDir(filepath.Join(dir, "restored"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(entries) != 2 {
+		t.Fatalf("got %d entries next to the restored paths, want 2 with no temporary ones", len(entries))
+	}
+}
+
+type testEntry struct {
+	name     string
+	mode     int64
+	kind     byte
+	contents string
+	link     string
+}
+
+var testModTime = time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+
+func buildTestOutput(t *testing.T, entries []testEntry) []byte {
+	t.Helper()
+
+	var buffer bytes.Buffer
+
+	gzipWriter := gzip.NewWriter(&buffer)
+	tarWriter := tar.NewWriter(gzipWriter)
+
+	for _, entry := range entries {
+		header := &tar.Header{
+			Format:   tar.FormatPAX,
+			Linkname: entry.link,
+			Mode:     entry.mode,
+			ModTime:  testModTime,
+			Name:     entry.name,
+			Size:     int64(len(entry.contents)),
+			Typeflag: entry.kind,
+		}
+
+		if err := tarWriter.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := tarWriter.Write([]byte(entry.contents)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := tarWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := gzipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	return buffer.Bytes()
+}
+
+func putTestOutput(t *testing.T, memoryStore *memory.Store, key string, entries []testEntry) {
+	t.Helper()
+
+	putTestBytes(t, memoryStore, key, buildTestOutput(t, entries))
+}
+
+func putTestBytes(t *testing.T, memoryStore *memory.Store, key string, output []byte) {
+	t.Helper()
+
+	err := memoryStore.Put(context.Background(), "http/run/"+key, bytes.NewReader(output), int64(len(output)))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertTestModTime(t *testing.T, file string) {
+	t.Helper()
+
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !info.ModTime().Equal(testModTime) {
+		t.Fatalf("got modification time %v for %s, want %v", info.ModTime(), file, testModTime)
+	}
+}
+
+func assertTestFile(t *testing.T, file string, contents string, mode os.FileMode) {
+	t.Helper()
+
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != contents {
+		t.Fatalf("got %q in %s, want %q", got, file, contents)
+	}
+
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if info.Mode().Perm() != mode {
+		t.Fatalf("got mode %v for %s, want %v", info.Mode().Perm(), file, mode)
+	}
+
+	assertTestModTime(t, file)
 }

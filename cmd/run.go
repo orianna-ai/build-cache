@@ -1,13 +1,19 @@
 package cmd
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -56,7 +62,7 @@ func runCached(
 	command []string,
 	stderr io.Writer,
 ) error {
-	err := restoreArtifact(ctx, httpAddress, key, output)
+	err := restoreOutput(ctx, httpAddress, key, output)
 	if err == nil {
 		return nil
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -72,13 +78,282 @@ func runCached(
 		return err
 	}
 
-	if err := saveArtifact(ctx, httpAddress, key, output); err != nil {
+	if err := saveOutput(ctx, httpAddress, key, output); err != nil {
 		fmt.Fprintf(stderr, "build-cache: failed to save %s: %v\n", key, err)
 	}
 
 	return nil
 }
 
-func artifactURL(httpAddress string, key string) string {
-	return "http://" + httpAddress + "/artifact/" + url.PathEscape(key)
+func outputURL(httpAddress string, key string) string {
+	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
+}
+
+func saveOutput(ctx context.Context, httpAddress string, key string, source string) error {
+	if _, err := os.Lstat(source); err != nil {
+		return err
+	}
+
+	reader, writer := io.Pipe()
+	defer reader.Close()
+
+	go func() {
+		writer.CloseWithError(packOutput(writer, source))
+	}()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, outputURL(httpAddress, key), reader)
+	if err != nil {
+		return err
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return fmt.Errorf("failed to save %s: %s", key, response.Status)
+	}
+
+	return nil
+}
+
+func packOutput(writer io.Writer, source string) error {
+	gzipWriter, err := gzip.NewWriterLevel(writer, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
+
+	tarWriter := tar.NewWriter(gzipWriter)
+
+	err = filepath.WalkDir(source, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+
+		var link string
+		if info.Mode()&fs.ModeSymlink != 0 {
+			if link, err = os.Readlink(file); err != nil {
+				return err
+			}
+		}
+
+		header, err := tar.FileInfoHeader(info, link)
+		if err != nil {
+			return err
+		}
+
+		header.Format = tar.FormatPAX
+
+		relative, err := filepath.Rel(source, file)
+		if err != nil {
+			return err
+		}
+
+		header.Name = "./" + filepath.ToSlash(relative)
+		if relative == "." {
+			header.Name = "."
+		}
+
+		if info.IsDir() {
+			header.Name += "/"
+		}
+
+		if err := tarWriter.WriteHeader(header); err != nil {
+			return err
+		}
+
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+
+		contents, err := os.Open(file)
+		if err != nil {
+			return err
+		}
+		defer contents.Close()
+
+		_, err = io.Copy(tarWriter, contents)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	if err := tarWriter.Close(); err != nil {
+		return err
+	}
+
+	return gzipWriter.Close()
+}
+
+func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
+	if err != nil {
+		return err
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode == http.StatusNotFound {
+		return store.ErrNotFound
+	} else if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
+	}
+
+	gzipReader, err := gzip.NewReader(response.Body)
+	if err != nil {
+		return err
+	}
+	defer gzipReader.Close()
+
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+
+	temporary, err := unpackOutput(tar.NewReader(gzipReader), filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temporary)
+
+	if _, err := io.Copy(io.Discard, gzipReader); err != nil {
+		return err
+	}
+
+	if err := os.RemoveAll(target); err != nil {
+		return err
+	}
+
+	return os.Rename(temporary, target)
+}
+
+func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
+	header, err := tarReader.Next()
+	if err != nil {
+		return "", err
+	}
+
+	if path.Clean(header.Name) != "." {
+		return "", fmt.Errorf("%q is not the root of an output", header.Name)
+	}
+
+	switch header.Typeflag {
+	case tar.TypeDir:
+		temporary, err := os.MkdirTemp(dir, ".build-cache-*")
+		if err != nil {
+			return "", err
+		}
+
+		if err := unpackDirectory(tarReader, temporary, header); err != nil {
+			os.RemoveAll(temporary)
+			return "", err
+		}
+
+		return temporary, nil
+
+	case tar.TypeReg:
+		file, err := os.CreateTemp(dir, ".build-cache-*")
+		if err != nil {
+			return "", err
+		}
+
+		err = writeFile(file, header, tarReader)
+		if err == nil {
+			err = os.Chtimes(file.Name(), header.ModTime, header.ModTime)
+		}
+
+		if err != nil {
+			os.Remove(file.Name())
+			return "", err
+		}
+
+		return file.Name(), nil
+
+	default:
+		return "", fmt.Errorf("%q is neither a file nor a directory", header.Name)
+	}
+}
+
+func unpackDirectory(tarReader *tar.Reader, dir string, rootHeader *tar.Header) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	directories := map[string]*tar.Header{".": rootHeader}
+
+	for {
+		header, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return err
+		}
+
+		name := path.Clean(header.Name)
+
+		switch header.Typeflag {
+		case tar.TypeDir:
+			err = root.MkdirAll(name, header.FileInfo().Mode().Perm())
+			directories[name] = header
+
+		case tar.TypeReg:
+			var file *os.File
+			if file, err = root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+				err = writeFile(file, header, tarReader)
+			}
+
+			if err == nil {
+				err = root.Chtimes(name, header.ModTime, header.ModTime)
+			}
+
+		case tar.TypeSymlink:
+			err = root.Symlink(header.Linkname, name)
+
+		default:
+			err = fmt.Errorf("%q is neither a file, a directory nor a symlink", header.Name)
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	for name, header := range directories {
+		if err := root.Chmod(name, header.FileInfo().Mode().Perm()); err != nil {
+			return err
+		}
+
+		if err := root.Chtimes(name, header.ModTime, header.ModTime); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func writeFile(file *os.File, header *tar.Header, contents io.Reader) error {
+	_, err := io.Copy(file, contents)
+
+	if chmodErr := file.Chmod(header.FileInfo().Mode().Perm()); err == nil {
+		err = chmodErr
+	}
+
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+
+	return err
 }
