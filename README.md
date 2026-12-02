@@ -48,14 +48,14 @@ build-cache runs on every build machine, next to the build, and talks to the buc
 
 ```mermaid
 flowchart LR
-  subgraph machineA["build machine A"]
-    toolsA["Xcode, Bazel, ccache, Gradle"] <--> cacheA["build-cache"]
-  end
   subgraph machineB["build machine B"]
     toolsB["Xcode, Bazel, ccache, Gradle"] <--> cacheB["build-cache"]
   end
-  cacheA <--> bucket[("S3-compatible bucket")]
-  cacheB <--> bucket
+  subgraph machineA["build machine A"]
+    toolsA["Xcode, Bazel, ccache, Gradle"] <--> cacheA["build-cache"]
+  end
+  cacheB <--> bucket[("S3-compatible bucket")]
+  cacheA <--> bucket
 ```
 
 - **No cache server to run.** There's nothing to deploy, scale or keep up between the build machines
@@ -71,11 +71,15 @@ flowchart LR
 ## Making changes
 
 ```sh
+# build
 go build ./...
-go test ./...
-go generate ./api  # after changing the protos
-```
 
-To release, push a `vX.Y.Z` tag on `main`. The release workflow builds macOS and Linux binaries with
-[GoReleaser](https://goreleaser.com) and publishes them on
-[Releases](https://github.com/orianna-ai/build-cache/releases).
+# test
+go test ./...
+
+# protoc
+go generate ./api
+
+# release
+git fetch origin main && git tag vX.Y.Z origin/main && git push origin vX.Y.Z
+```
