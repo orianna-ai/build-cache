@@ -39,9 +39,6 @@ export AWS_SECRET_ACCESS_KEY=...
 build-cache serve s3 --bucket my-build-cache
 
 # r2
-build-cache serve s3 --bucket my-build-cache --endpoint https://<account>.r2.cloudflarestorage.com --region auto
-
-# r2, reading through the bucket's custom domain, with a header its WAF rule checks
 build-cache serve s3 \
   --bucket my-build-cache \
   --endpoint https://<account>.r2.cloudflarestorage.com \
