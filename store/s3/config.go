@@ -27,8 +27,7 @@ type Config struct {
 	// API too.
 	ReadEndpoint string
 
-	// ReadHeaders are sent with every request to the read endpoint, such as a secret its server
-	// checks.
+	// ReadHeaders are sent with every request to the read endpoint.
 	ReadHeaders map[string]string
 
 	// Region is the bucket's region. The default is the environment's.
