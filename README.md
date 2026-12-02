@@ -44,8 +44,6 @@ build-cache serve s3 --bucket my-build-cache --endpoint https://<account>.r2.clo
 
 ## How it works
 
-build-cache runs on every build machine, next to the build, and talks to the bucket directly:
-
 ```mermaid
 flowchart LR
   subgraph machineB["build machine B"]
@@ -58,15 +56,17 @@ flowchart LR
   cacheA <--> bucket
 ```
 
-- **No cache server to run.** There's nothing to deploy, scale or keep up between the build machines
-  and the bucket, so adding build machines adds no load anywhere but the bucket.
-- **Builds talk to localhost.** Build tools reach the cache over a local socket and port, and only
-  build-cache holds the bucket's credentials, so a build never sees them.
-- **Every machine shares every result.** A compilation done on one machine is a cache hit on all
-  the others, and on the next run of the same machine.
-- **A miss is never an error.** On a miss the build does the work itself. If the bucket can't be
-  reached, build-cache answers with an error (`502 Bad Gateway` over HTTP, `ERROR` to Xcode) rather
-  than a wrong result.
+Each build machine runs its own build-cache, which reads and writes the bucket directly. This means:
+
+- **There's no server to run.** Nothing sits between the build machines and the bucket, so there's
+  nothing to deploy or scale, and adding machines only adds load on the bucket.
+- **Builds stay local.** Build tools talk to build-cache on localhost, and only build-cache holds
+  the bucket's credentials.
+- **Every result is shared.** Anything one machine builds is a cache hit on every other machine,
+  and on its own next build.
+- **A broken cache never breaks a build.** On a miss, the build tool does the work itself. If the
+  bucket can't be reached, build-cache answers with an error instead of a wrong result, and the tool
+  builds without the cache.
 
 ## Making changes
 
