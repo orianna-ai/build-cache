@@ -52,8 +52,6 @@ func init() {
 	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
 }
 
-// runCached restores `output` from `key`, or runs `command` and saves `output` under `key`. It
-// returns the command's error, which is an `*exec.ExitError` if the command failed.
 func runCached(
 	ctx context.Context,
 	httpAddress string,
