@@ -17,8 +17,7 @@ type Config struct {
 	// for a connection to free up or share one over HTTP/2.
 	MaxConnections int
 
-	// Prefix is prepended to every key, so several repositories can share a bucket without sharing
-	// entries.
+	// Prefix is prepended to every key, so several repositories can share a bucket.
 	Prefix string
 
 	// ReadEndpoint is a URL that serves the bucket's objects, which reads try before the S3 API.

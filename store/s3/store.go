@@ -28,8 +28,7 @@ type Store struct {
 	// Client is the client the bucket is reached through.
 	Client *awss3.Client
 
-	// Prefix is prepended to every key, so several repositories can share a bucket without sharing
-	// entries.
+	// Prefix is prepended to every key, so several repositories can share a bucket.
 	Prefix string
 
 	// ReadEndpoint is where entries are read from before the S3 API is tried, if it's set.
