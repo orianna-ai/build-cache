@@ -15,12 +15,13 @@ func TestSetupAll(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("GRADLE_USER_HOME", "")
 
-	exports, err := setupAll("127.0.0.1:12321", "/tmp/llvm.sock")
+	script, err := setupAll("127.0.0.1:12321", "/tmp/llvm.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, file := range []string{
+		filepath.Join(home, ".bazelrc"),
 		filepath.Join(home, ".build-cache", "bazelrc"),
 		filepath.Join(home, ".build-cache", "metro.config.js"),
 		filepath.Join(home, ".build-cache", "sccache.toml"),
@@ -32,19 +33,20 @@ func TestSetupAll(t *testing.T) {
 		}
 	}
 
-	script := exports + `printf '%s\n' "$CCACHE_REMOTE_STORAGE" "$EXPO_OVERRIDE_METRO_CONFIG" "$SCCACHE_CONF" "$TURBO_API" "$TURBO_TEAM" "$TURBO_TOKEN" "$XCODE_XCCONFIG_FILE"`
+	commandScript := script + `printf '%s\n' "$CCACHE_REMOTE_STORAGE" "$EXPO_OVERRIDE_METRO_CONFIG" "$NX_SELF_HOSTED_REMOTE_CACHE_SERVER" "$SCCACHE_CONF" "$TURBO_API" "$TURBO_TEAM" "$TURBO_TOKEN" "$XCODE_XCCONFIG_FILE"`
 
-	command := exec.Command("/bin/sh", "-c", script)
+	command := exec.Command("/bin/sh", "-c", commandScript)
 	command.Env = []string{"XCODE_XCCONFIG_FILE=/custom.xcconfig"}
 
 	output, err := command.Output()
 	if err != nil {
-		t.Fatalf("%v running\n%s", err, script)
+		t.Fatalf("%v running\n%s", err, commandScript)
 	}
 
 	want := []string{
 		"http://127.0.0.1:12321/ccache",
 		filepath.Join(home, ".build-cache", "metro.config.js"),
+		"http://127.0.0.1:12321/nx",
 		filepath.Join(home, ".build-cache", "sccache.toml"),
 		"http://127.0.0.1:12321/turbo",
 		"build-cache",

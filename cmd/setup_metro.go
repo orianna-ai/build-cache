@@ -11,13 +11,13 @@ import (
 var setupMetroCmd = &cobra.Command{
 	Use:   "metro",
 	Short: "Write a Metro config that adds the http cache to a project's cache stores",
-	Long:  "Write a Metro config that loads the project's own Metro config and adds the http cache to its cache stores, to ~/.build-cache/metro.config.js. Metro has no global config, so builds only use it through --config, or EXPO_OVERRIDE_METRO_CONFIG with Expo.",
+	Long:  "Write a Metro config that loads the project's own Metro config and adds the http cache to its cache stores, to ~/.build-cache/metro.config.js, and export EXPO_OVERRIDE_METRO_CONFIG, which points Expo at it. Metro has no global config, so other builds only use it through --config ~/.build-cache/metro.config.js.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		path, err := setupMetro(httpAddress)
+		script, err := setupMetro(httpAddress)
 		cobra.CheckErr(err)
 
-		fmt.Fprintln(cmd.OutOrStdout(), path)
+		fmt.Fprint(cmd.OutOrStdout(), script)
 	},
 }
 
@@ -69,5 +69,5 @@ module.exports = (async () => {
 		return "", err
 	}
 
-	return path, nil
+	return exportVariable("EXPO_OVERRIDE_METRO_CONFIG", path), nil
 }

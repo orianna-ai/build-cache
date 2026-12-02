@@ -11,13 +11,13 @@ import (
 var setupSccacheCmd = &cobra.Command{
 	Use:   "sccache",
 	Short: "Write an sccache config that points sccache's cache at the http cache",
-	Long:  "Write an sccache config that points sccache's cache at the http cache, to ~/.build-cache/sccache.toml. sccache only reads it when SCCACHE_CONF is set to it.",
+	Long:  "Write an sccache config that points sccache's cache at the http cache, to ~/.build-cache/sccache.toml, and export SCCACHE_CONF, which points sccache at it.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		path, err := setupSccache(httpAddress)
+		script, err := setupSccache(httpAddress)
 		cobra.CheckErr(err)
 
-		fmt.Fprintln(cmd.OutOrStdout(), path)
+		fmt.Fprint(cmd.OutOrStdout(), script)
 	},
 }
 
@@ -46,5 +46,5 @@ disable_create_dir = true
 		return "", err
 	}
 
-	return path, nil
+	return exportVariable("SCCACHE_CONF", path), nil
 }

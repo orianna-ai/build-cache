@@ -19,10 +19,10 @@ import (
 
 // Cache is an HTTP cache: `GET` and `HEAD` read an entry, `PUT` writes one, and `DELETE` removes
 // one, with the request path as its key. That's the protocol of ccache's `http` remote storage,
-// Gradle's HTTP build cache, Bazel's HTTP remote cache and Turborepo's remote cache, so one cache
-// serves all of them. A miss
-// is a `404 Not Found`, which every client treats as a miss. A store error is a `502 Bad Gateway`,
-// which clients report and then build without the cache.
+// Gradle's HTTP build cache, Bazel's HTTP remote cache, Nx's self-hosted remote cache and
+// Turborepo's remote cache, so one cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
+// store error is a `502 Bad Gateway`, which clients report and then build without the cache,
+// except Nx, which fails the task.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
 	Logger *zap.Logger
