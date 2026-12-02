@@ -15,9 +15,10 @@ go install github.com/orianna-ai/build-cache@latest
 curl -fsSL "https://github.com/orianna-ai/build-cache/releases/latest/download/build-cache-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C /usr/local/bin build-cache
 ```
 
-Point your build tools at the cache, one at a time or all at once with `setup all`:
+Point your build tools at the cache:
 
 ```sh
+eval "$(build-cache setup all)"
 eval "$(build-cache setup bazel)"
 eval "$(build-cache setup ccache)"
 eval "$(build-cache setup gradle)"
