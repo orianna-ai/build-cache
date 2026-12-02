@@ -8,7 +8,7 @@ import (
 )
 
 // TestSetupGradle checks that the init script lands in Gradle's user home, which `GRADLE_USER_HOME`
-// overrides, and points at the HTTP cache.
+// overrides, turns the build cache on, and points at the HTTP cache.
 func TestSetupGradle(t *testing.T) {
 	home := t.TempDir()
 
@@ -42,6 +42,10 @@ func TestSetupGradle(t *testing.T) {
 
 			if !strings.Contains(string(script), `url = "http://127.0.0.1:12321/gradle/"`) {
 				t.Fatalf("got script %q, want it to point at the http cache", script)
+			}
+
+			if !strings.Contains(string(script), "gradle.startParameter.buildCacheEnabled = true") {
+				t.Fatalf("got script %q, want it to turn the build cache on", script)
 			}
 		})
 	}
