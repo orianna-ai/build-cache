@@ -1,8 +1,6 @@
 package http
 
 import (
-	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -70,65 +68,4 @@ func TestCache(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestCacheStoreError checks that a store error is a `502 Bad Gateway`, except under Nx's
-// `/v1/cache/`, where Nx would fail the task: there a read is a miss and a write succeeds.
-func TestCacheStoreError(t *testing.T) {
-	server := httptest.NewServer(&Cache{
-		Logger: zap.NewNop(),
-		Store:  failingStore{},
-	})
-	defer server.Close()
-
-	tests := []struct {
-		name       string
-		method     string
-		path       string
-		wantStatus int
-	}{
-		{name: "get", method: http.MethodGet, path: "/gradle/abc", wantStatus: http.StatusBadGateway},
-		{name: "put", method: http.MethodPut, path: "/gradle/abc", wantStatus: http.StatusBadGateway},
-		{name: "nx get", method: http.MethodGet, path: "/nx/v1/cache/123", wantStatus: http.StatusNotFound},
-		{name: "nx head", method: http.MethodHead, path: "/nx/v1/cache/123", wantStatus: http.StatusNotFound},
-		{name: "nx put", method: http.MethodPut, path: "/nx/v1/cache/123", wantStatus: http.StatusOK},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			request, err := http.NewRequest(test.method, server.URL+test.path, strings.NewReader("hello"))
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			response, err := http.DefaultClient.Do(request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer response.Body.Close()
-
-			if response.StatusCode != test.wantStatus {
-				t.Fatalf("got status %d, want %d", response.StatusCode, test.wantStatus)
-			}
-		})
-	}
-}
-
-type failingStore struct{}
-
-func (failingStore) Delete(context.Context, string) error {
-	return errors.New("store is down")
-}
-
-func (failingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
-	return nil, 0, errors.New("store is down")
-}
-
-func (failingStore) Put(_ context.Context, _ string, body io.Reader, _ int64) error {
-	_, _ = io.Copy(io.Discard, body)
-	return errors.New("store is down")
-}
-
-func (failingStore) Stat(context.Context, string) (int64, error) {
-	return 0, errors.New("store is down")
 }

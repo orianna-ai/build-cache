@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -22,8 +21,7 @@ import (
 // Gradle's HTTP build cache, Bazel's HTTP remote cache and Nx's self-hosted remote cache, so one
 // cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
 // store error is a `502 Bad Gateway`, which clients report and then build without the cache,
-// except Nx, which fails the task instead: under Nx's `/v1/cache/`, a store error reads as a miss
-// and a failed write as a success.
+// except Nx, which fails the task.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
 	Logger *zap.Logger
@@ -94,13 +92,7 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			zap.Error(err),
 		)
 
-		switch {
-		case !strings.Contains(request.URL.Path, "/v1/cache/"):
-			http.Error(writer, err.Error(), http.StatusBadGateway)
-
-		case request.Method == http.MethodGet || request.Method == http.MethodHead:
-			http.Error(writer, "not found", http.StatusNotFound)
-		}
+		http.Error(writer, err.Error(), http.StatusBadGateway)
 	}
 }
 
