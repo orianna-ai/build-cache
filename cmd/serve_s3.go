@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"os"
+
 	"github.com/spf13/cobra"
 
 	"github.com/orianna-ai/build-cache/cache"
+	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/s3"
 )
 
@@ -15,8 +18,15 @@ var serveS3Cmd = &cobra.Command{
 	Long:  "Store the cache in an S3 bucket, or a bucket in a service that speaks S3's API, such as Cloudflare R2. Credentials come from the environment's AWS configuration.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		store, err := s3.NewStore(cmd.Context(), serveS3Config)
+		s3Store, err := s3.NewStore(cmd.Context(), serveS3Config)
 		cobra.CheckErr(err)
+
+		var store store.Store = s3Store
+
+		if path := os.Getenv("BUILD_CACHE_TRACE"); path != "" {
+			store, err = newTraceStore(s3Store, path)
+			cobra.CheckErr(err)
+		}
 
 		server, err := cache.NewServer(serverConfig, store)
 		cobra.CheckErr(err)
