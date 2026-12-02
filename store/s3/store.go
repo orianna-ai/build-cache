@@ -35,8 +35,10 @@ type Store struct {
 	// ReadEndpoint is where entries are read from before the S3 API is tried, if it's set.
 	ReadEndpoint string
 
+	// ReadHeaders are sent with every request to the read endpoint.
+	ReadHeaders map[string]string
+
 	readClient *http.Client
-	readKey    string
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -74,14 +76,10 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		Client:       client,
 		Prefix:       config.Prefix,
 		ReadEndpoint: strings.TrimSuffix(config.ReadEndpoint, "/"),
+		ReadHeaders:  config.ReadHeaders,
 	}
 
 	if store.ReadEndpoint != "" {
-		credentials, err := awsConfig.Credentials.Retrieve(ctx)
-		if err != nil {
-			return nil, err
-		}
-
 		// Compression stays off so a response's `Content-Length` is the entry's size.
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.DisableCompression = true
@@ -89,7 +87,6 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		transport.MaxIdleConnsPerHost = config.MaxConnections
 
 		store.readClient = &http.Client{Transport: transport}
-		store.readKey = credentials.SecretAccessKey
 	}
 
 	return store, nil
@@ -209,7 +206,9 @@ func (s *Store) read(ctx context.Context, method string, key string) (io.ReadClo
 		return nil, 0, err
 	}
 
-	request.Header.Set("x-build-cache-key", s.readKey)
+	for name, value := range s.ReadHeaders {
+		request.Header.Set(name, value)
+	}
 
 	response, err := s.readClient.Do(request)
 	if err != nil {

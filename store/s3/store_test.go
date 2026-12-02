@@ -192,7 +192,8 @@ func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
 }
 
 // fakeReadEndpoint serves `objects` over plain HTTP, the way an R2 bucket's custom domain does, to
-// requests whose `x-build-cache-key` is `key`, and rejects the rest with a 403 like a WAF rule.
+// requests whose `x-build-cache-key` header is `key`, and rejects the rest with a 403 like a WAF
+// rule.
 type fakeReadEndpoint struct {
 	key      string
 	objects  map[string][]byte
@@ -238,6 +239,7 @@ func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEn
 		Endpoint:     s3Server.URL,
 		Prefix:       "owner/name",
 		ReadEndpoint: readServer.URL + "/",
+		ReadHeaders:  map[string]string{"x-build-cache-key": "secret"},
 		Region:       "auto",
 	})
 	if err != nil {
@@ -247,11 +249,11 @@ func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEn
 	return s, fake, read
 }
 
-// TestReadEndpoint checks that reads go to the read endpoint with the secret access key, and that
-// its misses are misses.
+// TestReadEndpoint checks that reads go to the read endpoint with the read headers, and that its
+// misses are misses.
 func TestReadEndpoint(t *testing.T) {
 	ctx := context.Background()
-	s, fake, read := newFakeReadEndpoint(t, "secret-access-key")
+	s, fake, read := newFakeReadEndpoint(t, "secret")
 
 	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v from get, want store.ErrNotFound", err)
