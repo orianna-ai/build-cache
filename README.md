@@ -48,14 +48,14 @@ build-cache runs on every build machine, next to the build, and talks to the buc
 
 ```mermaid
 flowchart LR
-  subgraph machineA["build machine A"]
-    toolsA["Xcode, Bazel, ccache, Gradle"] <--> cacheA["build-cache"]
-  end
   subgraph machineB["build machine B"]
     toolsB["Xcode, Bazel, ccache, Gradle"] <--> cacheB["build-cache"]
   end
-  cacheA <--> bucket[("S3-compatible bucket")]
-  cacheB <--> bucket
+  subgraph machineA["build machine A"]
+    toolsA["Xcode, Bazel, ccache, Gradle"] <--> cacheA["build-cache"]
+  end
+  cacheB <--> bucket[("S3-compatible bucket")]
+  cacheA <--> bucket
 ```
 
 - **No cache server to run.** There's nothing to deploy, scale or keep up between the build machines
