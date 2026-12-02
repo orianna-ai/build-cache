@@ -50,17 +50,6 @@ build-cache serve s3 \
 Save and restore whole build outputs, such as an app, while the cache is served:
 
 ```sh
-# save a file or directory under a key, replacing whatever was saved under it before
-build-cache artifact save --key my-app-$(git rev-parse HEAD) build/MyApp.app
-
-# restore it, replacing whatever is at the path
-build-cache artifact restore --key my-app-$(git rev-parse HEAD) build/MyApp.app
-```
-
-`restore` exits with status 2 if nothing is saved under the key, and 1 if it fails for any other
-reason, and either way leaves the path as it was, so a build can fall back to building it:
-
-```sh
 build-cache artifact restore --key "$key" build/MyApp.app || {
   build_my_app
   build-cache artifact save --key "$key" build/MyApp.app
