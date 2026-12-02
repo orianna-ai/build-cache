@@ -12,36 +12,8 @@ import (
 	"path"
 	"path/filepath"
 
-	"github.com/spf13/cobra"
-
 	"github.com/orianna-ai/build-cache/store"
 )
-
-var artifactRestoreKey string
-
-var artifactRestoreCmd = &cobra.Command{
-	Use:   "restore --key KEY PATH",
-	Short: "Restore a file or directory saved in the cache under a key",
-	Long:  "Restore a file or directory saved in the cache under a key, replacing whatever is at the path. It exits with status 2 if nothing is saved under the key, and 1 if it fails for any other reason, such as the cache being unreachable, and either way leaves the path as it was.",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		err := restoreArtifact(cmd.Context(), httpAddress, artifactRestoreKey, args[0])
-		if errors.Is(err, store.ErrNotFound) {
-			fmt.Fprintf(cmd.ErrOrStderr(), "nothing is saved under %s\n", artifactRestoreKey)
-			os.Exit(2)
-		}
-
-		cobra.CheckErr(err)
-	},
-}
-
-func init() {
-	artifactCmd.AddCommand(artifactRestoreCmd)
-
-	artifactRestoreCmd.Flags().StringVar(&artifactRestoreKey, "key", "", "key it was saved under")
-
-	cobra.CheckErr(artifactRestoreCmd.MarkFlagRequired("key"))
-}
 
 func restoreArtifact(ctx context.Context, httpAddress string, key string, target string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)

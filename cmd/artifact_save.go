@@ -10,30 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-
-	"github.com/spf13/cobra"
 )
-
-var artifactSaveKey string
-
-var artifactSaveCmd = &cobra.Command{
-	Use:   "save --key KEY PATH",
-	Short: "Save a file or directory in the cache under a key",
-	Long:  "Save a file or directory in the cache under a key, replacing whatever was saved under it before.",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		err := saveArtifact(cmd.Context(), httpAddress, artifactSaveKey, args[0])
-		cobra.CheckErr(err)
-	},
-}
-
-func init() {
-	artifactCmd.AddCommand(artifactSaveCmd)
-
-	artifactSaveCmd.Flags().StringVar(&artifactSaveKey, "key", "", "key to save it under")
-
-	cobra.CheckErr(artifactSaveCmd.MarkFlagRequired("key"))
-}
 
 func saveArtifact(ctx context.Context, httpAddress string, key string, source string) error {
 	if _, err := os.Lstat(source); err != nil {

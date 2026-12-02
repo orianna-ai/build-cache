@@ -47,13 +47,11 @@ build-cache serve s3 \
   --read-headers x-build-cache-key=...
 ```
 
-Save and restore whole build outputs, such as an app, while the cache is served:
+Cache a command's output, such as an app, while the cache is served. `run` restores the output if
+it's saved under the key, and otherwise runs the command and saves the output:
 
 ```sh
-build-cache artifact restore --key "$key" build/MyApp.app || {
-  build_my_app
-  build-cache artifact save --key "$key" build/MyApp.app
-}
+build-cache run --key "$key" --output build/MyApp.app -- build_my_app
 ```
 
 ## How it works
