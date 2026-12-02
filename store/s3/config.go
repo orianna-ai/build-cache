@@ -21,8 +21,7 @@ type Config struct {
 	// entries.
 	Prefix string
 
-	// ReadEndpoint is the URL of a server that serves the bucket's objects over HTTP, such as an R2
-	// bucket's custom domain. Reads try it before the S3 API.
+	// ReadEndpoint is a URL that serves the bucket's objects, which reads try before the S3 API.
 	ReadEndpoint string
 
 	// ReadHeaders are sent with every request to the read endpoint.
