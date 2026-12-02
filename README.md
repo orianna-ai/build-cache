@@ -47,6 +47,12 @@ build-cache serve s3 \
   --read-headers x-build-cache-key=...
 ```
 
+Cache a command's output under a key, or restore it if it's already cached:
+
+```sh
+build-cache run --key "$key" --output build/MyApp.app -- build_my_app
+```
+
 ## How it works
 
 ```mermaid
