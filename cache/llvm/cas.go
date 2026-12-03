@@ -170,8 +170,6 @@ func (c *casService) load(
 	}
 	defer body.Close()
 
-	// The sizes are checked before each read, so a read that fails is a failure to read the object,
-	// not a sign that it's corrupt.
 	if size < headerSize(0) {
 		return nil, nil, c.delete(ctx, id, fmt.Errorf("%s is corrupt: %d bytes", id, size))
 	}
