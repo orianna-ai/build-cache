@@ -26,8 +26,7 @@ type Server struct {
 }
 
 // NewServer constructs a server for `store`, and listens on the HTTP address and LLVM socket in
-// `config` so that an address in use or a bad socket path fails before anything is served. Once
-// it's listening, it tells the process that detached it, if one did, that it's ready.
+// `config` so that an address in use or a bad socket path fails before anything is served.
 func NewServer(config Config, store store.Store) (*Server, error) {
 	logger, err := zap.NewProduction()
 	if err != nil {
@@ -72,8 +71,6 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 			Store:  store,
 		}
 	}
-
-	notifyReady()
 
 	return server, nil
 }

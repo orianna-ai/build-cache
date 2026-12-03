@@ -45,9 +45,13 @@ build-cache serve s3 \
   --region auto \
   --read-endpoint https://build-cache.example.com \
   --read-headers x-build-cache-key=...
+```
 
-# in the background, returning once it's listening
-build-cache serve s3 --bucket my-build-cache --detach
+Or serve it in the background, and wait until build tools can reach it:
+
+```sh
+nohup build-cache serve s3 --bucket my-build-cache >build-cache.log 2>&1 &
+build-cache wait
 ```
 
 Cache a command's output under a key, or restore it if it's already cached:
