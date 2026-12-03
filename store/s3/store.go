@@ -53,8 +53,6 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	}
 
 	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
-		// Payloads are sent unsigned, so the SDK doesn't hash each one to sign it before sending it.
-		// TLS still protects them in transit.
 		options.APIOptions = append(options.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
 
 		if config.Endpoint != "" {
