@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"time"
@@ -19,40 +20,17 @@ var readyCmd = &cobra.Command{
 	Long:  "Check whether the http cache on 127.0.0.1:12321 and the llvm cache on ~/.build-cache/llvm.sock accept connections, and fail if they don't. With --wait, wait until they do, such as after starting serve in the background, and fail if they don't within --timeout.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		deadline := time.Now()
+		var timeout time.Duration
 		if readyWait {
-			deadline = deadline.Add(readyTimeout)
+			timeout = readyTimeout
 		}
 
-		addresses := []struct {
-			network string
-			address string
-		}{
+		addresses := []address{
 			{network: "tcp", address: httpAddress},
 			{network: "unix", address: llvmSocket},
 		}
 
-		for _, address := range addresses {
-			for {
-				conn, err := net.DialTimeout(address.network, address.address, time.Second)
-				if err == nil {
-					conn.Close()
-					break
-				}
-
-				if !time.Now().Before(deadline) {
-					return fmt.Errorf("nothing serves on %s", address.address)
-				}
-
-				select {
-				case <-cmd.Context().Done():
-					return cmd.Context().Err()
-				case <-time.After(100 * time.Millisecond):
-				}
-			}
-		}
-
-		return nil
+		return ready(cmd.Context(), addresses, timeout)
 	},
 }
 
@@ -61,4 +39,35 @@ func init() {
 
 	readyCmd.Flags().BoolVar(&readyWait, "wait", false, "wait until build tools can reach the server")
 	readyCmd.Flags().DurationVar(&readyTimeout, "timeout", 30*time.Second, "how long --wait waits")
+}
+
+type address struct {
+	network string
+	address string
+}
+
+func ready(ctx context.Context, addresses []address, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+
+	for _, address := range addresses {
+		for {
+			conn, err := net.DialTimeout(address.network, address.address, time.Second)
+			if err == nil {
+				conn.Close()
+				break
+			}
+
+			if !time.Now().Before(deadline) {
+				return fmt.Errorf("nothing serves on %s", address.address)
+			}
+
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+
+	return nil
 }
