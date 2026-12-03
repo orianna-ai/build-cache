@@ -76,8 +76,6 @@ func runCached(
 		return err
 	}
 
-	// An output another machine saved while the command ran is kept, and this one isn't even packed.
-	// An output that was there but couldn't be restored is replaced.
 	if errors.Is(restoreErr, store.ErrNotFound) && outputSaved(ctx, httpAddress, key) {
 		return nil
 	}
