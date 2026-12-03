@@ -33,7 +33,6 @@ var runCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := runCached(cmd.Context(), httpAddress, runKey, runOutput, args, cmd.ErrOrStderr())
 
-		// The command already reported its own failure, so this just exits with its status.
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			cmd.SilenceErrors = true
