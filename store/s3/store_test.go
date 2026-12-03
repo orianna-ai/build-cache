@@ -11,42 +11,78 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// fakeS3 is just enough of S3's path-style API to store, read and delete objects. It rejects its
-// first `throttled` uploads with a 429, like R2 does under load.
+// fakeS3 is just enough of S3's path-style API to store, read and delete objects, in one request
+// or in parts. It rejects its first `throttled` uploads, of objects or parts, with a 429, like R2
+// does under load.
 type fakeS3 struct {
 	mutex     sync.Mutex
 	objects   map[string][]byte
+	parts     map[string]map[int][]byte
+	partsSent chan struct{}
 	throttled int
 }
 
 func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	body, _ := io.ReadAll(request.Body)
+	query := request.URL.Query()
+
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
 	object, found := f.objects[request.URL.Path]
 
-	switch request.Method {
-	case http.MethodPut:
-		body, _ := io.ReadAll(request.Body)
+	switch {
+	case request.Method == http.MethodPost && query.Has("uploads"):
+		id := strconv.Itoa(len(f.parts))
+		f.parts[id] = map[int][]byte{}
+		_, _ = io.WriteString(writer, "<InitiateMultipartUploadResult><UploadId>"+id+"</UploadId></InitiateMultipartUploadResult>")
 
-		if f.throttled > 0 {
-			f.throttled--
-			writer.WriteHeader(http.StatusTooManyRequests)
-			_, _ = io.WriteString(writer, "<Error><Code>ServiceUnavailable</Code></Error>")
-			return
+	case request.Method == http.MethodPost && query.Has("uploadId"):
+		parts := f.parts[query.Get("uploadId")]
+
+		var object []byte
+		for number := 1; number <= len(parts); number++ {
+			object = append(object, parts[number]...)
 		}
 
+		f.objects[request.URL.Path] = object
+		delete(f.parts, query.Get("uploadId"))
+		_, _ = io.WriteString(writer, `<CompleteMultipartUploadResult><ETag>"object"</ETag></CompleteMultipartUploadResult>`)
+
+	case request.Method == http.MethodPut && f.throttled > 0:
+		f.throttled--
+		writer.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(writer, "<Error><Code>ServiceUnavailable</Code></Error>")
+
+	case request.Method == http.MethodPut && query.Has("uploadId"):
+		number, _ := strconv.Atoi(query.Get("partNumber"))
+		f.parts[query.Get("uploadId")][number] = body
+		writer.Header().Set("ETag", strconv.Quote(strconv.Itoa(number)))
+
+		if f.partsSent != nil {
+			select {
+			case f.partsSent <- struct{}{}:
+			default:
+			}
+		}
+
+	case request.Method == http.MethodPut:
 		f.objects[request.URL.Path] = body
 
-	case http.MethodDelete:
+	case request.Method == http.MethodDelete && query.Has("uploadId"):
+		delete(f.parts, query.Get("uploadId"))
+		writer.WriteHeader(http.StatusNoContent)
+
+	case request.Method == http.MethodDelete:
 		delete(f.objects, request.URL.Path)
 		writer.WriteHeader(http.StatusNoContent)
 
-	case http.MethodGet, http.MethodHead:
+	case request.Method == http.MethodGet, request.Method == http.MethodHead:
 		if !found {
 			writer.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(writer, "<Error><Code>NoSuchKey</Code></Error>")
@@ -62,7 +98,7 @@ func newFakeS3(t *testing.T) (*Store, *fakeS3) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "access-key-id")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret-access-key")
 
-	fake := &fakeS3{objects: map[string][]byte{}}
+	fake := &fakeS3{objects: map[string][]byte{}, parts: map[string]map[int][]byte{}}
 
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
@@ -162,6 +198,47 @@ func TestPutRetriesThrottledUploads(t *testing.T) {
 	}
 }
 
+// TestPutUploadsLargeStreamsInParts checks that a body larger than a part, of a size not known up
+// front, is uploaded in parts while it's still being written, that a throttled part is retried, and
+// that the parts make up the object.
+func TestPutUploadsLargeStreamsInParts(t *testing.T) {
+	s, fake := newFakeS3(t)
+	fake.partsSent = make(chan struct{}, 1)
+	fake.throttled = 1
+
+	want := bytes.Repeat([]byte("0123456789abcdef"), (2*uploadPartSize+1024)/16)
+	reader, writer := io.Pipe()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Put(context.Background(), "key", reader, -1)
+	}()
+
+	if _, err := writer.Write(want[:uploadPartSize+1]); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-fake.partsSent:
+	case <-time.After(10 * time.Second):
+		t.Fatal("got no part uploaded while the body was still being written")
+	}
+
+	if _, err := writer.Write(want[uploadPartSize+1:]); err != nil {
+		t.Fatal(err)
+	}
+
+	writer.Close()
+
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	if got := fake.objects["/bucket/owner/name/key"]; !bytes.Equal(got, want) {
+		t.Fatalf("got %d bytes, want the %d bytes written", len(got), len(want))
+	}
+}
+
 // TestNewStoreCapsConnectionsPerHost checks that the store's client's transport bounds its connections,
 // which is what keeps a burst of requests from exhausting the process's threads on macOS.
 func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
@@ -225,7 +302,7 @@ func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEn
 	t.Setenv("AWS_ACCESS_KEY_ID", "access-key-id")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret-access-key")
 
-	fake := &fakeS3{objects: map[string][]byte{}}
+	fake := &fakeS3{objects: map[string][]byte{}, parts: map[string]map[int][]byte{}}
 	read := &fakeReadEndpoint{key: key, objects: fake.objects}
 
 	s3Server := httptest.NewServer(fake)

@@ -52,14 +52,14 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 }
 
 // Put reads all of `body` into memory and stores it at `key`. It fails if `body` isn't `size`
-// bytes.
+// bytes, unless `size` is -1.
 func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	entry, err := io.ReadAll(body)
 	if err != nil {
 		return err
 	}
 
-	if int64(len(entry)) != size {
+	if size >= 0 && int64(len(entry)) != size {
 		return fmt.Errorf("%q is %d bytes, want %d", key, len(entry), size)
 	}
 
