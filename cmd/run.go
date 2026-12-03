@@ -134,7 +134,7 @@ func saveOutput(ctx context.Context, httpAddress string, key string, source stri
 }
 
 func packOutput(writer io.Writer, source string) error {
-	zstdWriter, err := zstd.NewWriter(writer)
+	zstdWriter, err := zstd.NewWriter(writer, zstd.WithEncoderLevel(zstd.SpeedFastest))
 	if err != nil {
 		return err
 	}
