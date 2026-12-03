@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 
-	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
 
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
@@ -30,7 +30,7 @@ func (k *keyValueService) GetValue(
 	if errors.Is(err, store.ErrNotFound) {
 		return &keyvaluev1.GetValueResponse{Outcome: keyvaluev1.GetValueResponse_KEY_NOT_FOUND}, nil
 	} else if err != nil {
-		k.Logger.Warn("failed to get value", zap.Binary("key", request.GetKey()), zap.Error(err))
+		k.Logger.Warn("failed to get value", slog.Any("key", request.GetKey()), slog.Any("error", err))
 
 		return &keyvaluev1.GetValueResponse{
 			Contents: &keyvaluev1.GetValueResponse_Error{
@@ -56,7 +56,7 @@ func (k *keyValueService) PutValue(
 	}
 
 	if err != nil {
-		k.Logger.Warn("failed to put value", zap.Binary("key", request.GetKey()), zap.Error(err))
+		k.Logger.Warn("failed to put value", slog.Any("key", request.GetKey()), slog.Any("error", err))
 
 		return &keyvaluev1.PutValueResponse{
 			Error: &keyvaluev1.ResponseError{Description: err.Error()},

@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"path"
 	"strconv"
 	"time"
-
-	"go.uber.org/zap"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -23,7 +22,7 @@ import (
 // except Nx, which fails the task.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
-	Logger *zap.Logger
+	Logger *slog.Logger
 
 	// Store is where the cache keeps its entries, each under `http/` and the request path.
 	Store store.Store
@@ -41,7 +40,7 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		defer cancel()
 
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			c.Logger.Warn("failed to shut down http cache", zap.Error(err))
+			c.Logger.Warn("failed to shut down http cache", slog.Any("error", err))
 		}
 	}()
 
@@ -94,9 +93,9 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	} else if err != nil {
 		c.Logger.Warn(
 			"failed to serve request",
-			zap.String("method", request.Method),
-			zap.String("key", key),
-			zap.Error(err),
+			slog.String("method", request.Method),
+			slog.String("key", key),
+			slog.Any("error", err),
 		)
 
 		http.Error(writer, err.Error(), http.StatusBadGateway)
@@ -116,7 +115,7 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 	writer.Header().Set("Content-Type", "application/octet-stream")
 
 	if _, err := io.Copy(writer, body); err != nil {
-		c.Logger.Warn("failed to send entry", zap.String("key", key), zap.Error(err))
+		c.Logger.Warn("failed to send entry", slog.String("key", key), slog.Any("error", err))
 	}
 
 	return nil

@@ -2,9 +2,8 @@ package llvm
 
 import (
 	"context"
+	"log/slog"
 	"testing"
-
-	"go.uber.org/zap"
 
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
 	"github.com/orianna-ai/build-cache/store/memory"
@@ -16,7 +15,7 @@ func TestKeyValue(t *testing.T) {
 
 	keyValue := &keyValueService{
 		Cache: &Cache{
-			Logger: zap.NewNop(),
+			Logger: slog.New(slog.DiscardHandler),
 			Store:  memory.NewStore(memory.Config{}),
 		},
 	}
