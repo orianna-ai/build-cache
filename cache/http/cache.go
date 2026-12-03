@@ -123,7 +123,13 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 }
 
 // put stores the request body at `key`, streaming it to the store as it arrives, even when it's
-// sent without a `Content-Length`.
+// sent without a `Content-Length`. If the store already has the entry and doesn't read the body,
+// it's still read, so the client finishes sending it rather than failing mid-request.
 func (c *Cache) put(request *http.Request, key string) error {
-	return c.Store.Put(request.Context(), key, request.Body, request.ContentLength)
+	if err := c.Store.Put(request.Context(), key, request.Body, request.ContentLength); err != nil {
+		return err
+	}
+
+	_, err := io.Copy(io.Discard, request.Body)
+	return err
 }

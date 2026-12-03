@@ -152,6 +152,14 @@ func TestStore(t *testing.T) {
 		t.Fatalf("got objects %v, want /bucket/owner/name/key", fake.objects)
 	}
 
+	if err := s.Put(ctx, "key", strings.NewReader("goodbye"), 7); err != nil {
+		t.Fatal(err)
+	}
+
+	if object := fake.objects["/bucket/owner/name/key"]; string(object) != "hello world" {
+		t.Fatalf("got %q after putting an existing key, want the entry kept", object)
+	}
+
 	size, err := s.Stat(ctx, "key")
 	if err != nil {
 		t.Fatal(err)
