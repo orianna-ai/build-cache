@@ -2,12 +2,16 @@ package http
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"path"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -102,8 +106,14 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 }
 
+// casPath matches the path of an entry in Bazel's content-addressed store, whose name is the
+// SHA-256 hash of its contents.
+var casPath = regexp.MustCompile(`/cas/([0-9a-f]{64})$`)
+
 // get streams the entry at `key` to the response. Once the first byte has been written the status
-// can't change, so an error after that is only logged and the client sees a short body.
+// can't change, so an error after that is only logged and the client sees a short body. An entry in
+// Bazel's content-addressed store that doesn't match its hash is deleted once it's been sent, so
+// the next upload of it is stored rather than kept out by the corrupt one.
 func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key string) error {
 	body, size, err := c.Store.Get(request.Context(), key)
 	if err != nil {
@@ -114,8 +124,24 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 	writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	writer.Header().Set("Content-Type", "application/octet-stream")
 
-	if _, err := io.Copy(writer, body); err != nil {
+	hasher := sha256.New()
+	match := casPath.FindStringSubmatch(key)
+
+	destination := io.Writer(writer)
+	if match != nil {
+		destination = io.MultiWriter(writer, hasher)
+	}
+
+	if _, err := io.Copy(destination, body); err != nil {
 		c.Logger.Warn("failed to send entry", slog.String("key", key), slog.Any("error", err))
+		return nil
+	}
+
+	// The client may hang up as soon as it has the entry, so the delete outlives the request.
+	if match != nil && hex.EncodeToString(hasher.Sum(nil)) != match[1] {
+		deleteErr := c.Store.Delete(context.WithoutCancel(request.Context()), key)
+		err := errors.Join(fmt.Errorf("%s is corrupt", key), deleteErr)
+		c.Logger.Warn("found a corrupt entry", slog.String("key", key), slog.Any("error", err))
 	}
 
 	return nil

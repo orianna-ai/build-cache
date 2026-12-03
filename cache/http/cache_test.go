@@ -1,13 +1,19 @@
 package http
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
@@ -70,5 +76,48 @@ func TestCache(t *testing.T) {
 				t.Fatalf("got body %q, want %q", body, test.wantBody)
 			}
 		})
+	}
+}
+
+// TestCacheDeletesCorruptCASEntries checks that an entry in Bazel's content-addressed store that
+// doesn't match its hash is still sent, and is then deleted, while one that matches is kept.
+func TestCacheDeletesCorruptCASEntries(t *testing.T) {
+	hello := sha256.Sum256([]byte("hello"))
+	good := "/bazel/cas/" + hex.EncodeToString(hello[:])
+	bad := "/bazel/cas/" + strings.Repeat("0", 64)
+
+	s := memory.NewStore(memory.Config{
+		Entries: map[string][]byte{"http" + good: []byte("hello"), "http" + bad: []byte("hello")},
+	})
+
+	server := httptest.NewServer(&Cache{Logger: slog.New(slog.DiscardHandler), Store: s})
+	defer server.Close()
+
+	for _, path := range []string{good, bad} {
+		response, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+
+		if err != nil || string(body) != "hello" {
+			t.Fatalf("got %q (%v) from %s, want %q", body, err, path, "hello")
+		}
+	}
+
+	if _, err := s.Stat(context.Background(), "http"+good); err != nil {
+		t.Fatalf("got %v for the matching entry, want it kept", err)
+	}
+
+	// The client has the whole entry before the server deletes it, so this waits for the delete.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, err := s.Stat(context.Background(), "http"+bad)
+		if errors.Is(err, store.ErrNotFound) {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("got %v for the corrupt entry, want it deleted", err)
+		}
 	}
 }
