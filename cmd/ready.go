@@ -36,8 +36,8 @@ func init() {
 	readyCmd.Flags().DurationVar(&readyTimeout, "timeout", 30*time.Second, "how long --wait waits")
 }
 
-// ready checks whether every network and address in `addresses` accepts connections, trying again
-// until `timeout` passes.
+// ready fails unless every address accepts a connection. It retries until `timeout` passes, so a
+// zero timeout checks once.
 func ready(ctx context.Context, timeout time.Duration, addresses [][2]string) error {
 	deadline := time.Now().Add(timeout)
 
