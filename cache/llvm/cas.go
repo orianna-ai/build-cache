@@ -219,8 +219,7 @@ func (c *casService) load(
 	return references, blob, nil
 }
 
-// delete deletes the object with an `id`, which is corrupt for the reason in `err`, and returns
-// `err`.
+// delete deletes the object with an `id` and returns `err`, along with any error deleting it.
 func (c *casService) delete(ctx context.Context, id casId, err error) error {
 	if deleteErr := c.Store.Delete(ctx, objectKey(id)); deleteErr != nil {
 		return errors.Join(err, deleteErr)
