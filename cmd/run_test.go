@@ -3,7 +3,6 @@ package cmd
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	httpcache "github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/store"
@@ -86,7 +87,7 @@ func TestRunCached(t *testing.T) {
 }
 
 // TestSaveOutput checks that a directory, with a nested executable and a symlink, and a single
-// file are stored as tarballs of entries relative to the saved path, with their modes and
+// file are stored as zstd-compressed tar archives of entries relative to the saved path, with their modes and
 // modification times to the nanosecond.
 func TestSaveOutput(t *testing.T) {
 	store := memory.NewStore(memory.Config{})
@@ -192,12 +193,13 @@ func TestSaveOutput(t *testing.T) {
 func readTestOutput(t *testing.T, reader io.Reader, modTime time.Time) []string {
 	t.Helper()
 
-	gzipReader, err := gzip.NewReader(reader)
+	zstdReader, err := zstd.NewReader(reader)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer zstdReader.Close()
 
-	tarReader := tar.NewReader(gzipReader)
+	tarReader := tar.NewReader(zstdReader)
 	entries := []string{}
 
 	for {
@@ -381,8 +383,12 @@ func buildTestOutput(t *testing.T, entries []testEntry) []byte {
 
 	var buffer bytes.Buffer
 
-	gzipWriter := gzip.NewWriter(&buffer)
-	tarWriter := tar.NewWriter(gzipWriter)
+	zstdWriter, err := zstd.NewWriter(&buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tarWriter := tar.NewWriter(zstdWriter)
 
 	for _, entry := range entries {
 		header := &tar.Header{
@@ -408,7 +414,7 @@ func buildTestOutput(t *testing.T, entries []testEntry) []byte {
 		t.Fatal(err)
 	}
 
-	if err := gzipWriter.Close(); err != nil {
+	if err := zstdWriter.Close(); err != nil {
 		t.Fatal(err)
 	}
 
