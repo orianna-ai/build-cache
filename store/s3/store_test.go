@@ -223,15 +223,39 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 
 	want := bytes.Repeat([]byte("0123456789abcdef"), (threshold+(8<<20))/16)
 	reader, writer := io.Pipe()
+	t.Cleanup(func() { reader.Close() })
 
 	done := make(chan error, 1)
 	go func() {
 		done <- s.Put(context.Background(), "key", reader, -1)
 	}()
 
-	if _, err := writer.Write(want[:threshold+1]); err != nil {
-		t.Fatal(err)
+	wait := func(event <-chan error, failure string) {
+		t.Helper()
+
+		select {
+		case err := <-event:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal(failure)
+		}
 	}
+
+	write := func(data []byte) {
+		t.Helper()
+
+		written := make(chan error, 1)
+		go func() {
+			_, err := writer.Write(data)
+			written <- err
+		}()
+
+		wait(written, "got the write blocked, want Put reading the body")
+	}
+
+	write(want[:threshold+1])
 
 	select {
 	case <-fake.partsSent:
@@ -239,15 +263,10 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 		t.Fatal("got no part uploaded while the body was still being written")
 	}
 
-	if _, err := writer.Write(want[threshold+1:]); err != nil {
-		t.Fatal(err)
-	}
-
+	write(want[threshold+1:])
 	writer.Close()
 
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	wait(done, "got Put still running after the body ended")
 
 	if got := fake.objects["/bucket/owner/name/key"]; !bytes.Equal(got, want) {
 		t.Fatalf("got %d bytes, want the %d bytes written", len(got), len(want))
