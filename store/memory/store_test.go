@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"testing"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -39,26 +38,5 @@ func TestNewStore(t *testing.T) {
 
 	if _, _, err := s.Get(ctx, "missing"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v, want store.ErrNotFound", err)
-	}
-}
-
-// TestPutKeepsExistingEntries checks that putting a key that already has an entry keeps it, since
-// entries are immutable.
-func TestPutKeepsExistingEntries(t *testing.T) {
-	ctx := context.Background()
-	s := NewStore(Config{Entries: map[string][]byte{"key": []byte("hello")}})
-
-	if err := s.Put(ctx, "key", strings.NewReader("goodbye"), 7); err != nil {
-		t.Fatal(err)
-	}
-
-	body, _, err := s.Get(ctx, "key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer body.Close()
-
-	if data, _ := io.ReadAll(body); string(data) != "hello" {
-		t.Fatalf("got %q, want the entry kept", data)
 	}
 }

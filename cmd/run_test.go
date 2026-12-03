@@ -234,38 +234,72 @@ func readTestOutput(t *testing.T, reader io.Reader, modTime time.Time) []string 
 	}
 }
 
-// putCountingStore counts the entries put in it.
-type putCountingStore struct {
+// lateStore is a store whose entries are only found by `Stat`, as if they were saved after `Get`
+// looked for them, and which counts the entries put in it.
+type lateStore struct {
 	store.Store
 	puts int
 }
 
-func (s *putCountingStore) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+func (s *lateStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
+	return nil, 0, store.ErrNotFound
+}
+
+func (s *lateStore) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	s.puts++
 	return s.Store.Put(ctx, key, body, size)
 }
 
-// TestSaveOutputKeepsSavedOutput checks that an output already saved under a key is kept, without
-// sending another.
-func TestSaveOutputKeepsSavedOutput(t *testing.T) {
-	saved := &putCountingStore{Store: memory.NewStore(memory.Config{
+// TestRunCachedKeepsOutputSavedWhileRunning checks that an output another machine saved while the
+// command ran is kept, without sending another.
+func TestRunCachedKeepsOutputSavedWhileRunning(t *testing.T) {
+	late := &lateStore{Store: memory.NewStore(memory.Config{
 		Entries: map[string][]byte{"http/run/key": []byte("saved")},
 	})}
 
-	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
+	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: late})
 	defer server.Close()
 
-	source := filepath.Join(t.TempDir(), "out")
-	if err := os.WriteFile(source, []byte("built"), 0o644); err != nil {
+	output := filepath.Join(t.TempDir(), "out")
+	build := []string{"sh", "-c", `echo built > "$0"`, output}
+
+	if err := runCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", output, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := saveOutput(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", source); err != nil {
+	if late.puts != 0 {
+		t.Fatalf("got %d puts, want the saved output kept", late.puts)
+	}
+}
+
+// TestRunCachedReplacesCorruptOutput checks that an output saved under a key that can't be unpacked
+// is replaced by the output of the command.
+func TestRunCachedReplacesCorruptOutput(t *testing.T) {
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: slog.New(slog.DiscardHandler),
+		Store: memory.NewStore(memory.Config{
+			Entries: map[string][]byte{"http/run/key": []byte("corrupt")},
+		}),
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+	output := filepath.Join(dir, "out")
+
+	build := []string{"sh", "-c", `echo built > "$0"`, output}
+	if err := runCached(ctx, address, "key", output, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
-	if saved.puts != 0 {
-		t.Fatalf("got %d puts, want the saved output kept", saved.puts)
+	restored := filepath.Join(dir, "restored")
+	if err := restoreOutput(ctx, address, "key", restored); err != nil {
+		t.Fatalf("got %v, want the corrupt output replaced", err)
+	}
+
+	if data, _ := os.ReadFile(restored); string(data) != "built\n" {
+		t.Fatalf("got output %q, want %q", data, "built\n")
 	}
 }
 

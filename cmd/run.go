@@ -60,11 +60,11 @@ func runCached(
 	command []string,
 	stderr io.Writer,
 ) error {
-	err := restoreOutput(ctx, httpAddress, key, output)
-	if err == nil {
+	restoreErr := restoreOutput(ctx, httpAddress, key, output)
+	if restoreErr == nil {
 		return nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, err)
+	} else if !errors.Is(restoreErr, store.ErrNotFound) {
+		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, restoreErr)
 	}
 
 	run := exec.CommandContext(ctx, command[0], command[1:]...)
@@ -76,6 +76,12 @@ func runCached(
 		return err
 	}
 
+	// An output another machine saved while the command ran is kept, and this one isn't even packed.
+	// An output that was there but couldn't be restored is replaced.
+	if errors.Is(restoreErr, store.ErrNotFound) && outputSaved(ctx, httpAddress, key) {
+		return nil
+	}
+
 	if err := saveOutput(ctx, httpAddress, key, output); err != nil {
 		fmt.Fprintf(stderr, "build-cache: failed to save %s: %v\n", key, err)
 	}
@@ -83,29 +89,28 @@ func runCached(
 	return nil
 }
 
+func outputSaved(ctx context.Context, httpAddress string, key string) bool {
+	request, err := http.NewRequestWithContext(ctx, http.MethodHead, outputURL(httpAddress, key), nil)
+	if err != nil {
+		return false
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return false
+	}
+	response.Body.Close()
+
+	return response.StatusCode == http.StatusOK
+}
+
 func outputURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-// saveOutput saves `source` under `key`, unless an output is already saved there, such as one
-// another machine saved while the command ran. Outputs are immutable, so that one is kept, and this
-// one isn't even packed.
 func saveOutput(ctx context.Context, httpAddress string, key string, source string) error {
 	if _, err := os.Lstat(source); err != nil {
 		return err
-	}
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodHead, outputURL(httpAddress, key), nil)
-	if err != nil {
-		return err
-	}
-
-	if response, err := http.DefaultClient.Do(request); err == nil {
-		response.Body.Close()
-
-		if response.StatusCode == http.StatusOK {
-			return nil
-		}
 	}
 
 	reader, writer := io.Pipe()
@@ -115,7 +120,7 @@ func saveOutput(ctx context.Context, httpAddress string, key string, source stri
 		writer.CloseWithError(packOutput(writer, source))
 	}()
 
-	request, err = http.NewRequestWithContext(ctx, http.MethodPut, outputURL(httpAddress, key), reader)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, outputURL(httpAddress, key), reader)
 	if err != nil {
 		return err
 	}
