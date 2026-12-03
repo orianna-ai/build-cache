@@ -35,7 +35,7 @@ var runCmd = &cobra.Command{
 
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			os.Exit(exitErr.ExitCode())
+			cmd.SilenceErrors = true
 		}
 
 		return err
