@@ -45,6 +45,9 @@ build-cache serve s3 \
   --region auto \
   --read-endpoint https://build-cache.example.com \
   --read-headers x-build-cache-key=...
+
+# in the background, restarted whenever it stops, returning once build tools can reach it
+build-cache serve s3 --bucket my-build-cache --detach
 ```
 
 Cache a command's output under a key, or restore it if it's already cached:
