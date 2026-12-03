@@ -52,6 +52,8 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	}
 
 	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+		// Payloads are sent unsigned, so the SDK doesn't hash each one to sign it before sending it.
+		// TLS still protects them in transit.
 		options.APIOptions = append(options.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
 
 		if config.Endpoint != "" {
@@ -66,6 +68,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		config:   config,
 		s3Client: s3Client,
 		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
+			// Like the client's, so it sends no checksum R2 doesn't need.
 			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		}),
 	}
@@ -121,12 +124,10 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return output.Body, aws.ToInt64(output.ContentLength), nil
 }
 
-// Put streams `body` to the bucket with the SDK's transfer manager. A small body is sent in one
-// `PutObject`, and a larger one in parts, several at a time, while the rest of it is still being
-// read, so its size needn't be known up front and it can be larger than the 5 GiB one `PutObject`
-// can take. Each request is sent from a buffer the SDK can rewind, so it retries one that fails,
-// such as one R2 rejects with a 429. Payloads are sent unsigned, so the SDK doesn't hash each one to
-// sign it. TLS still protects them in transit.
+// Put streams `body` to the bucket. A body of up to 16 MiB is sent in one `PutObject`, and a larger
+// one in parts, several at a time, as it's read, so its size needn't be known and it can be larger
+// than the 5 GiB a `PutObject` can take. Every request is sent from a buffer, so the SDK can retry
+// one that fails, such as one R2 rejects with a 429.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	input := &transfermanager.UploadObjectInput{
 		Body:   body,

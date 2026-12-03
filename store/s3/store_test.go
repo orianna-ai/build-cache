@@ -198,9 +198,9 @@ func TestPutRetriesThrottledUploads(t *testing.T) {
 	}
 }
 
-// TestPutUploadsLargeStreamsInParts checks that a body larger than a part, of a size not known up
-// front, is uploaded in parts while it's still being written, that a throttled part is retried, and
-// that the parts make up the object.
+// TestPutUploadsLargeStreamsInParts checks that a large body of unknown size is uploaded in parts
+// while it's still being written, that a throttled part is retried, and that the parts make up the
+// object.
 func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 	s, fake := newFakeS3(t)
 	fake.partsSent = make(chan struct{}, 1)
