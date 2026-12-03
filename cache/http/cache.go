@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"path"
 	"strconv"
 	"time"
@@ -123,30 +122,8 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 	return nil
 }
 
-// put stores the request body at `key`. A store needs to know an entry's size up front, so a body
-// sent without a `Content-Length` is spooled to a temporary file first to find it.
+// put stores the request body at `key`, streaming it to the store as it arrives, even when it's
+// sent without a `Content-Length`.
 func (c *Cache) put(request *http.Request, key string) error {
-	body := request.Body
-	size := request.ContentLength
-
-	if size < 0 {
-		file, err := os.CreateTemp("", "build-cache-*")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(file.Name())
-		defer file.Close()
-
-		if size, err = io.Copy(file, request.Body); err != nil {
-			return err
-		}
-
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-
-		body = file
-	}
-
-	return c.Store.Put(request.Context(), key, body, size)
+	return c.Store.Put(request.Context(), key, request.Body, request.ContentLength)
 }

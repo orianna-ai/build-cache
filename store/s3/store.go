@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"strings"
 
@@ -15,6 +14,8 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
+	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -22,9 +23,10 @@ import (
 
 // Store is a `store.Store` backed by an S3 bucket, or a bucket in a service that speaks S3's API.
 type Store struct {
-	s3Client   *awss3.Client
 	config     Config
 	readClient *http.Client
+	s3Client   *awss3.Client
+	transfers  *transfermanager.Client
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -51,6 +53,8 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	}
 
 	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+		options.APIOptions = append(options.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
+
 		if config.Endpoint != "" {
 			options.BaseEndpoint = aws.String(config.Endpoint)
 			options.UsePathStyle = true
@@ -60,8 +64,12 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	config.ReadEndpoint = strings.TrimSuffix(config.ReadEndpoint, "/")
 
 	store := &Store{
-		s3Client: s3Client,
 		config:   config,
+		s3Client: s3Client,
+		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
+			options.GetObjectType = transfermanagertypes.GetObjectRanges
+			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		}),
 	}
 
 	if config.ReadEndpoint != "" {
@@ -90,9 +98,9 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return err
 }
 
-// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It's a single
-// request to the read endpoint or a single `GetObject`, so a hit and a miss each cost one request,
-// unless the read endpoint fails and it falls back to the S3 API.
+// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads from the
+// read endpoint in one request, and if there's no read endpoint or it fails, from the S3 API, where
+// a large object is downloaded in byte ranges, several at a time, as it's read.
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	if s.config.ReadEndpoint != "" {
 		body, size, err := s.read(ctx, http.MethodGet, key)
@@ -101,7 +109,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		}
 	}
 
-	output, err := s.s3Client.GetObject(ctx, &awss3.GetObjectInput{
+	output, err := s.transfers.GetObject(ctx, &transfermanager.GetObjectInput{
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
@@ -112,43 +120,25 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		return nil, 0, err
 	}
 
-	return output.Body, aws.ToInt64(output.ContentLength), nil
+	return io.NopCloser(output.Body), aws.ToInt64(output.ContentLength), nil
 }
 
-// Put streams `body` to the bucket. The payload is sent unsigned, so the SDK doesn't read the whole
-// body to sign its SHA-256 before sending it. TLS still protects it in transit. The SDK retries a
-// failed upload, such as one R2 rejects with a 429, by rewinding the body, so a body that can't be
-// rewound is spooled to a temporary file first.
+// Put streams `body` to the bucket. A body of up to 16 MiB is sent in one `PutObject`, and a larger
+// one in parts, several at a time, as it's read, so its size needn't be known and it can be larger
+// than the 5 GiB a `PutObject` can take. Every request is sent from a buffer, so the SDK can retry
+// one that fails, such as one R2 rejects with a 429.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
-	if _, ok := body.(io.ReadSeeker); !ok {
-		file, err := os.CreateTemp("", "build-cache-*")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(file.Name())
-		defer file.Close()
-
-		if _, err := io.CopyN(file, body, size); err != nil {
-			return err
-		}
-
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-
-		body = file
+	input := &transfermanager.UploadObjectInput{
+		Body:   body,
+		Bucket: aws.String(s.config.Bucket),
+		Key:    aws.String(s.key(key)),
 	}
 
-	_, err := s.s3Client.PutObject(
-		ctx,
-		&awss3.PutObjectInput{
-			Body:          body,
-			Bucket:        aws.String(s.config.Bucket),
-			ContentLength: aws.Int64(size),
-			Key:           aws.String(s.key(key)),
-		},
-		awss3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware),
-	)
+	if size >= 0 {
+		input.ContentLength = aws.Int64(size)
+	}
+
+	_, err := s.transfers.UploadObject(ctx, input)
 
 	return err
 }
