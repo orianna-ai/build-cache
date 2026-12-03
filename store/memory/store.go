@@ -51,8 +51,8 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(bytes.NewReader(entry)), int64(len(entry)), nil
 }
 
-// Put reads all of `body` into memory and stores it at `key`, unless there's already an entry
-// there. It fails if `body` isn't `size` bytes, unless `size` is -1.
+// Put reads all of `body` into memory and stores it at `key`. It fails if `body` isn't `size`
+// bytes, unless `size` is -1.
 func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	entry, err := io.ReadAll(body)
 	if err != nil {
@@ -66,9 +66,7 @@ func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
-	if _, found := m.entries[key]; !found {
-		m.entries[key] = entry
-	}
+	m.entries[key] = entry
 
 	return nil
 }

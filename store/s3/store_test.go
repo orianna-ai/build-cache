@@ -18,8 +18,7 @@ import (
 )
 
 // fakeS3 is just enough of S3's path-style API to store, read and delete objects, in one request
-// or in parts, unless `If-None-Match: *` is sent and the object exists, and to read byte ranges of
-// them, which it counts. It rejects its first `throttled` uploads, of objects or parts, with a 429,
+// or in parts, and to read byte ranges of them, which it counts. It rejects its first `throttled` uploads, of objects or parts, with a 429,
 // like R2 does under load.
 type fakeS3 struct {
 	mutex     sync.Mutex
@@ -38,20 +37,14 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	defer f.mutex.Unlock()
 
 	object, found := f.objects[request.URL.Path]
-	completing := request.Method == http.MethodPost && query.Has("uploadId")
-	putting := request.Method == http.MethodPut && !query.Has("uploadId")
 
 	switch {
-	case (completing || putting) && found && request.Header.Get("If-None-Match") == "*":
-		writer.WriteHeader(http.StatusPreconditionFailed)
-		_, _ = io.WriteString(writer, "<Error><Code>PreconditionFailed</Code></Error>")
-
 	case request.Method == http.MethodPost && query.Has("uploads"):
 		id := strconv.Itoa(len(f.parts))
 		f.parts[id] = map[int][]byte{}
 		_, _ = io.WriteString(writer, "<InitiateMultipartUploadResult><UploadId>"+id+"</UploadId></InitiateMultipartUploadResult>")
 
-	case completing:
+	case request.Method == http.MethodPost && query.Has("uploadId"):
 		parts := f.parts[query.Get("uploadId")]
 
 		var object []byte
@@ -277,28 +270,6 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 
 	if got := fake.objects["/bucket/owner/name/key"]; !bytes.Equal(got, want) {
 		t.Fatalf("got %d bytes, want the %d bytes written", len(got), len(want))
-	}
-}
-
-// TestPutKeepsExistingObjects checks that putting a key that already has an object keeps it, whether
-// the body is sent in one request or in parts.
-func TestPutKeepsExistingObjects(t *testing.T) {
-	sizes := map[string]int{"small": 5, "large": 20 << 20}
-
-	for name, size := range sizes {
-		t.Run(name, func(t *testing.T) {
-			s, fake := newFakeS3(t)
-			fake.objects["/bucket/owner/name/key"] = []byte("saved")
-
-			body := io.MultiReader(bytes.NewReader(make([]byte, size)))
-			if err := s.Put(context.Background(), "key", body, -1); err != nil {
-				t.Fatal(err)
-			}
-
-			if object := fake.objects["/bucket/owner/name/key"]; string(object) != "saved" {
-				t.Fatalf("got %d bytes, want the saved object kept", len(object))
-			}
-		})
 	}
 }
 
