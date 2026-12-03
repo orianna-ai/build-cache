@@ -14,7 +14,7 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -33,7 +33,7 @@ type Store struct {
 	config     Config
 	readClient *http.Client
 	s3Client   *awss3.Client
-	uploader   *manager.Uploader
+	transfers  *transfermanager.Client
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -60,6 +60,8 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	}
 
 	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+		options.APIOptions = append(options.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
+
 		if config.Endpoint != "" {
 			options.BaseEndpoint = aws.String(config.Endpoint)
 			options.UsePathStyle = true
@@ -71,13 +73,11 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	store := &Store{
 		config:   config,
 		s3Client: s3Client,
-		uploader: manager.NewUploader(s3Client, func(uploader *manager.Uploader) {
-			uploader.ClientOptions = append(uploader.ClientOptions, func(options *awss3.Options) {
-				options.APIOptions = append(options.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
-			})
-			uploader.Concurrency = uploadConcurrency
-			uploader.PartSize = uploadPartSize
-			uploader.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
+			options.Concurrency = uploadConcurrency
+			options.MultipartUploadThreshold = uploadPartSize
+			options.PartSizeBytes = uploadPartSize
+			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		}),
 	}
 
@@ -136,10 +136,10 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 // larger one in parts, several at a time, while the rest of it is still being read, so its size
 // needn't be known up front and it can be larger than the 5 GiB one `PutObject` can take. Each
 // request is sent from a buffer the SDK can rewind, so it retries one that fails, such as one R2
-// rejects with a 429. Payloads are sent unsigned, so the SDK doesn't hash each one to sign it. TLS
+// rejects with a 429. Every request's payload is sent unsigned, so the SDK doesn't hash each one to sign it. TLS
 // still protects them in transit.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
-	input := &awss3.PutObjectInput{
+	input := &transfermanager.UploadObjectInput{
 		Body:   body,
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
@@ -149,7 +149,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 		input.ContentLength = aws.Int64(size)
 	}
 
-	_, err := s.uploader.Upload(ctx, input)
+	_, err := s.transfers.UploadObject(ctx, input)
 
 	return err
 }
