@@ -31,7 +31,15 @@ var runCmd = &cobra.Command{
 	Long:  "Restore the file or directory at the output path from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its output under the key. A cache that can't be reached never fails the build: the command runs and its output just isn't saved. It exits with the command's status, or 0 if the output was restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runCached(cmd.Context(), httpAddress, runKey, runOutput, args, cmd.ErrOrStderr())
+		err := runCached(cmd.Context(), httpAddress, runKey, runOutput, args, cmd.ErrOrStderr())
+
+		// The command already reported its own failure, so this just exits with its status.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			cmd.SilenceErrors = true
+		}
+
+		return err
 	},
 }
 
