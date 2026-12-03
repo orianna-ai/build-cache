@@ -24,16 +24,24 @@ var readyCmd = &cobra.Command{
 			deadline = deadline.Add(readyTimeout)
 		}
 
-		for _, address := range [][2]string{{"tcp", httpAddress}, {"unix", llvmSocket}} {
+		addresses := []struct {
+			network string
+			address string
+		}{
+			{network: "tcp", address: httpAddress},
+			{network: "unix", address: llvmSocket},
+		}
+
+		for _, address := range addresses {
 			for {
-				conn, err := net.DialTimeout(address[0], address[1], time.Second)
+				conn, err := net.DialTimeout(address.network, address.address, time.Second)
 				if err == nil {
 					conn.Close()
 					break
 				}
 
 				if !time.Now().Before(deadline) {
-					return fmt.Errorf("nothing serves on %s", address[1])
+					return fmt.Errorf("nothing serves on %s", address.address)
 				}
 
 				select {

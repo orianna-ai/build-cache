@@ -32,14 +32,21 @@ func TestReady(t *testing.T) {
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 
-		for _, address := range [][2]string{{"tcp", httpAddress}, {"unix", llvmSocket}} {
-			listener, err := net.Listen(address[0], address[1])
-			if err != nil {
-				return
-			}
-
-			t.Cleanup(func() { listener.Close() })
+		httpListener, err := net.Listen("tcp", httpAddress)
+		if err != nil {
+			return
 		}
+
+		llvmListener, err := net.Listen("unix", llvmSocket)
+		if err != nil {
+			httpListener.Close()
+			return
+		}
+
+		t.Cleanup(func() {
+			httpListener.Close()
+			llvmListener.Close()
+		})
 	}()
 
 	if err := run(true, 5*time.Second); err != nil {
