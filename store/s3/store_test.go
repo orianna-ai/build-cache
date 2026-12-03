@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,13 +18,14 @@ import (
 )
 
 // fakeS3 is just enough of S3's path-style API to store, read and delete objects, in one request
-// or in parts. It rejects its first `throttled` uploads, of objects or parts, with a 429, like R2
+// or in parts, and to read byte ranges of them, which it counts. It rejects its first `throttled` uploads, of objects or parts, with a 429, like R2
 // does under load.
 type fakeS3 struct {
 	mutex     sync.Mutex
 	objects   map[string][]byte
 	parts     map[string]map[int][]byte
 	partsSent chan struct{}
+	ranges    int
 	throttled int
 }
 
@@ -86,6 +88,17 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		if !found {
 			writer.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(writer, "<Error><Code>NoSuchKey</Code></Error>")
+			return
+		}
+
+		var start, end int
+		if _, err := fmt.Sscanf(request.Header.Get("Range"), "bytes=%d-%d", &start, &end); err == nil {
+			end = min(end, len(object)-1)
+			f.ranges++
+			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(object)))
+			writer.Header().Set("Content-Length", strconv.Itoa(end-start+1))
+			writer.WriteHeader(http.StatusPartialContent)
+			_, _ = writer.Write(object[start : end+1])
 			return
 		}
 
@@ -239,6 +252,34 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 
 	if got := fake.objects["/bucket/owner/name/key"]; !bytes.Equal(got, want) {
 		t.Fatalf("got %d bytes, want the %d bytes written", len(got), len(want))
+	}
+}
+
+// TestGetDownloadsLargeObjectsInRanges checks that a large object read through the S3 API is
+// downloaded in byte ranges that make up the object.
+func TestGetDownloadsLargeObjectsInRanges(t *testing.T) {
+	s, fake := newFakeS3(t)
+
+	want := bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16)
+	fake.objects["/bucket/owner/name/key"] = want
+
+	body, size, err := s.Get(context.Background(), "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+
+	got, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(got, want) || size != int64(len(want)) {
+		t.Fatalf("got %d bytes (size %d), want the %d bytes stored", len(got), size, len(want))
+	}
+
+	if fake.ranges < 2 {
+		t.Fatalf("got %d range requests, want the object downloaded in several", fake.ranges)
 	}
 }
 

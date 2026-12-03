@@ -15,6 +15,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
+	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -68,7 +69,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		config:   config,
 		s3Client: s3Client,
 		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
-			// Like the client's, so it sends no checksum R2 doesn't need.
+			options.GetObjectType = transfermanagertypes.GetObjectRanges
 			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		}),
 	}
@@ -99,9 +100,9 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return err
 }
 
-// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It's a single
-// request to the read endpoint or a single `GetObject`, so a hit and a miss each cost one request,
-// unless the read endpoint fails and it falls back to the S3 API.
+// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads from the
+// read endpoint in one request, and if there's no read endpoint or it fails, from the S3 API, where
+// a large object is downloaded in byte ranges, several at a time, as it's read.
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	if s.config.ReadEndpoint != "" {
 		body, size, err := s.read(ctx, http.MethodGet, key)
@@ -110,7 +111,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		}
 	}
 
-	output, err := s.s3Client.GetObject(ctx, &awss3.GetObjectInput{
+	output, err := s.transfers.GetObject(ctx, &transfermanager.GetObjectInput{
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
@@ -121,7 +122,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		return nil, 0, err
 	}
 
-	return output.Body, aws.ToInt64(output.ContentLength), nil
+	return io.NopCloser(output.Body), aws.ToInt64(output.ContentLength), nil
 }
 
 // Put streams `body` to the bucket. A body of up to 16 MiB is sent in one `PutObject`, and a larger
