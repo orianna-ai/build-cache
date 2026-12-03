@@ -171,7 +171,8 @@ func (c *casService) load(
 	defer body.Close()
 
 	if size < headerSize(0) {
-		return nil, nil, c.delete(ctx, id, fmt.Errorf("%s is corrupt: %d bytes", id, size))
+		err := fmt.Errorf("%s is corrupt: %d bytes", id, size)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	hasher := blake3.New()
@@ -184,7 +185,7 @@ func (c *casService) load(
 
 	if count > uint64(size)/hashSize || headerSize(int(count)) > size {
 		err := fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
-		return nil, nil, c.delete(ctx, id, err)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	references := make([]casId, count)
@@ -199,7 +200,7 @@ func (c *casService) load(
 
 	if headerSize(len(references))+int64(dataSize) != size {
 		err := fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
-		return nil, nil, c.delete(ctx, id, err)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	blob, err := c.read(reader, int64(dataSize), writeToDisk)
@@ -213,19 +214,10 @@ func (c *casService) load(
 		}
 
 		err := fmt.Errorf("%s is corrupt: its contents don't match its id", id)
-		return nil, nil, c.delete(ctx, id, err)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	return references, blob, nil
-}
-
-// delete deletes the object with an `id` and returns `err`, along with any error deleting it.
-func (c *casService) delete(ctx context.Context, id casId, err error) error {
-	if deleteErr := c.Store.Delete(ctx, objectKey(id)); deleteErr != nil {
-		return errors.Join(err, deleteErr)
-	}
-
-	return err
 }
 
 // read reads `size` bytes of data inline, or into a temporary file if `writeToDisk`.
