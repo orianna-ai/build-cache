@@ -20,14 +20,6 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// uploadPartSize is the size of each part of an upload too large for one request. With
-// `uploadConcurrency`, it bounds the memory an upload buffers to 256 MiB, and the largest upload to
-// S3's 10,000 parts of it, about 312 GiB.
-const uploadPartSize = 32 << 20
-
-// uploadConcurrency is how many parts of an upload are sent at a time.
-const uploadConcurrency = 8
-
 // Store is a `store.Store` backed by an S3 bucket, or a bucket in a service that speaks S3's API.
 type Store struct {
 	config     Config
@@ -74,9 +66,6 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		config:   config,
 		s3Client: s3Client,
 		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
-			options.Concurrency = uploadConcurrency
-			options.MultipartUploadThreshold = uploadPartSize
-			options.PartSizeBytes = uploadPartSize
 			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		}),
 	}
@@ -132,12 +121,12 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return output.Body, aws.ToInt64(output.ContentLength), nil
 }
 
-// Put streams `body` to the bucket. A body smaller than a part is sent in one `PutObject`, and a
-// larger one in parts, several at a time, while the rest of it is still being read, so its size
-// needn't be known up front and it can be larger than the 5 GiB one `PutObject` can take. Each
-// request is sent from a buffer the SDK can rewind, so it retries one that fails, such as one R2
-// rejects with a 429. Every request's payload is sent unsigned, so the SDK doesn't hash each one to sign it. TLS
-// still protects them in transit.
+// Put streams `body` to the bucket with the SDK's transfer manager. A small body is sent in one
+// `PutObject`, and a larger one in parts, several at a time, while the rest of it is still being
+// read, so its size needn't be known up front and it can be larger than the 5 GiB one `PutObject`
+// can take. Each request is sent from a buffer the SDK can rewind, so it retries one that fails,
+// such as one R2 rejects with a 429. Payloads are sent unsigned, so the SDK doesn't hash each one to
+// sign it. TLS still protects them in transit.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	input := &transfermanager.UploadObjectInput{
 		Body:   body,

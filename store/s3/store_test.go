@@ -206,7 +206,11 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 	fake.partsSent = make(chan struct{}, 1)
 	fake.throttled = 1
 
-	want := bytes.Repeat([]byte("0123456789abcdef"), (2*uploadPartSize+1024)/16)
+	// The transfer manager's default parts are 8 MiB, and it sends a body in parts once it's over
+	// 16 MiB.
+	const partSize = 8 << 20
+
+	want := bytes.Repeat([]byte("0123456789abcdef"), (2*partSize+1024)/16)
 	reader, writer := io.Pipe()
 
 	done := make(chan error, 1)
@@ -214,7 +218,7 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 		done <- s.Put(context.Background(), "key", reader, -1)
 	}()
 
-	if _, err := writer.Write(want[:uploadPartSize+1]); err != nil {
+	if _, err := writer.Write(want[:partSize+1]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -224,7 +228,7 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 		t.Fatal("got no part uploaded while the body was still being written")
 	}
 
-	if _, err := writer.Write(want[uploadPartSize+1:]); err != nil {
+	if _, err := writer.Write(want[partSize+1:]); err != nil {
 		t.Fatal(err)
 	}
 
