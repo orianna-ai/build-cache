@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/orianna-ai/build-cache/store/memory"
 )
@@ -62,6 +63,52 @@ func TestServer(t *testing.T) {
 
 	if info, err := os.Stat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("got %v (%v), want a socket at %s", info, err, socket)
+	}
+
+	cancel()
+
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestServerRestartsAFailedCache checks that a cache whose listener fails is served again on the
+// port it had, even when the address asked for any port.
+func TestServerRestartsAFailedCache(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	store := memory.NewStore(memory.Config{
+		Entries: map[string][]byte{"http/key": []byte("hello")},
+	})
+
+	server, err := NewServer(Config{HTTPAddress: "127.0.0.1:0"}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	url := "http://" + server.httpListener.Addr().String() + "/key"
+
+	done := make(chan error)
+	go func() {
+		done <- server.Serve(ctx)
+	}()
+
+	server.httpListener.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		response, err := http.Get(url)
+		if err == nil {
+			response.Body.Close()
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("got %v, want the cache served again", err)
+		}
+
+		time.Sleep(50 * time.Millisecond)
 	}
 
 	cancel()
