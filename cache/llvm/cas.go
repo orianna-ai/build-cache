@@ -173,7 +173,7 @@ func (c *casService) load(
 	// The sizes are checked before each read, so a read that fails is a failure to read the object,
 	// not a sign that it's corrupt.
 	if size < headerSize(0) {
-		return nil, nil, c.corrupt(ctx, id, fmt.Sprintf("%d bytes", size))
+		return nil, nil, c.deleteCorrupt(ctx, id, fmt.Sprintf("%d bytes", size))
 	}
 
 	hasher := blake3.New()
@@ -185,7 +185,7 @@ func (c *casService) load(
 	}
 
 	if count > uint64(size)/hashSize || headerSize(int(count)) > size {
-		return nil, nil, c.corrupt(ctx, id, fmt.Sprintf("%d references in %d bytes", count, size))
+		return nil, nil, c.deleteCorrupt(ctx, id, fmt.Sprintf("%d references in %d bytes", count, size))
 	}
 
 	references := make([]casId, count)
@@ -199,7 +199,7 @@ func (c *casService) load(
 	}
 
 	if headerSize(len(references))+int64(dataSize) != size {
-		return nil, nil, c.corrupt(ctx, id, fmt.Sprintf("%d bytes of data in %d bytes", dataSize, size))
+		return nil, nil, c.deleteCorrupt(ctx, id, fmt.Sprintf("%d bytes of data in %d bytes", dataSize, size))
 	}
 
 	blob, err := c.read(reader, int64(dataSize), writeToDisk)
@@ -212,15 +212,15 @@ func (c *casService) load(
 			os.Remove(path)
 		}
 
-		return nil, nil, c.corrupt(ctx, id, "its contents don't match its id")
+		return nil, nil, c.deleteCorrupt(ctx, id, "its contents don't match its id")
 	}
 
 	return references, blob, nil
 }
 
-// corrupt deletes the object with an `id` whose stored bytes don't match it, and returns an error
-// saying why it's corrupt.
-func (c *casService) corrupt(ctx context.Context, id casId, reason string) error {
+// deleteCorrupt deletes the object with an `id` whose stored bytes don't match it, and returns an
+// error saying why it's corrupt.
+func (c *casService) deleteCorrupt(ctx context.Context, id casId, reason string) error {
 	err := fmt.Errorf("%s is corrupt: %s", id, reason)
 
 	if deleteErr := c.Store.Delete(ctx, objectKey(id)); deleteErr != nil {
