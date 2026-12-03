@@ -86,6 +86,37 @@ func TestRunCached(t *testing.T) {
 	}
 }
 
+// TestRunCachedReplacesCorruptOutput checks that an output saved under a key that can't be unpacked
+// is replaced by the output of the command.
+func TestRunCachedReplacesCorruptOutput(t *testing.T) {
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: slog.New(slog.DiscardHandler),
+		Store: memory.NewStore(memory.Config{
+			Entries: map[string][]byte{"http/run/key": []byte("corrupt")},
+		}),
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+	output := filepath.Join(dir, "out")
+
+	build := []string{"sh", "-c", `echo built > "$0"`, output}
+	if err := runCached(ctx, address, "key", output, build, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	restored := filepath.Join(dir, "restored")
+	if err := restoreOutput(ctx, address, "key", restored); err != nil {
+		t.Fatalf("got %v, want the corrupt output replaced", err)
+	}
+
+	if data, _ := os.ReadFile(restored); string(data) != "built\n" {
+		t.Fatalf("got output %q, want %q", data, "built\n")
+	}
+}
+
 // TestSaveOutput checks that a directory, with a nested executable and a symlink, and a single
 // file are stored as zstd-compressed tar archives of entries relative to the saved path, with their modes and
 // modification times to the nanosecond.

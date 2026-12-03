@@ -20,6 +20,9 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
+// errCorruptOutput is an output that's saved under its key but can't be unpacked.
+var errCorruptOutput = errors.New("corrupt output")
+
 var (
 	runKey    string
 	runOutput string
@@ -65,6 +68,14 @@ func runCached(
 		return nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, err)
+	}
+
+	// Outputs are immutable, so a corrupt one would never be saved over. It's deleted, so the output
+	// of this run can replace it.
+	if errors.Is(err, errCorruptOutput) {
+		if err := deleteOutput(ctx, httpAddress, key); err != nil {
+			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
+		}
 	}
 
 	run := exec.CommandContext(ctx, command[0], command[1:]...)
@@ -207,6 +218,25 @@ func packOutput(writer io.Writer, source string) error {
 	return zstdWriter.Close()
 }
 
+func deleteOutput(ctx context.Context, httpAddress string, key string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, outputURL(httpAddress, key), nil)
+	if err != nil {
+		return err
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return fmt.Errorf("failed to delete %s: %s", key, response.Status)
+	}
+
+	return nil
+}
+
 func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -237,12 +267,12 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 
 	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCorruptOutput, err)
 	}
 	defer os.RemoveAll(temporary)
 
 	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCorruptOutput, err)
 	}
 
 	if err := os.RemoveAll(target); err != nil {
