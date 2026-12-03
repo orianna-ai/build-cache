@@ -1,17 +1,17 @@
 package llvm
 
 import (
+	"bytes"
 	"context"
-	"fmt"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
-	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -25,7 +25,7 @@ import (
 
 // serve serves a cache backed by `s` and logging to `logger` on a socket, the way Xcode reaches it,
 // and connects to it.
-func serve(t *testing.T, s store.Store, logger *zap.Logger) *grpc.ClientConn {
+func serve(t *testing.T, s store.Store, logger *slog.Logger) *grpc.ClientConn {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -64,7 +64,7 @@ func serve(t *testing.T, s store.Store, logger *zap.Logger) *grpc.ClientConn {
 // TestServe checks that both of Xcode's services answer on the socket.
 func TestServe(t *testing.T) {
 	ctx := context.Background()
-	conn := serve(t, memory.NewStore(memory.Config{}), zap.NewNop())
+	conn := serve(t, memory.NewStore(memory.Config{}), slog.New(slog.DiscardHandler))
 
 	saved, err := casv1.NewCASDBServiceClient(conn).Save(
 		ctx,
@@ -93,6 +93,26 @@ func TestServe(t *testing.T) {
 	}
 }
 
+// lockedBuffer is a buffer that's safe to write from the server's goroutines while the test reads it.
+type lockedBuffer struct {
+	mutex  sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+
+	return b.buffer.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+
+	return b.buffer.String()
+}
+
 // panickingStore panics on every `Get`.
 type panickingStore struct {
 	store.Store
@@ -106,8 +126,9 @@ func (panickingStore) Get(context.Context, string) (io.ReadCloser, int64, error)
 // stack, and that the server keeps answering requests after it.
 func TestServeRecoversPanics(t *testing.T) {
 	ctx := context.Background()
-	core, logs := observer.New(zapcore.ErrorLevel)
-	client := keyvaluev1.NewKeyValueDBClient(serve(t, panickingStore{}, zap.New(core)))
+	logs := &lockedBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelError}))
+	client := keyvaluev1.NewKeyValueDBClient(serve(t, panickingStore{}, logger))
 
 	for range 2 {
 		_, err := client.GetValue(ctx, &keyvaluev1.GetValueRequest{Key: []byte("key")}, grpc.WaitForReady(true))
@@ -116,13 +137,22 @@ func TestServeRecoversPanics(t *testing.T) {
 		}
 	}
 
-	for _, entry := range logs.All() {
-		if !strings.Contains(fmt.Sprint(entry.ContextMap()["grpc.error"]), "panic caught: boom") {
-			t.Fatalf("got log %q with %v, want the panic and its stack", entry.Message, entry.ContextMap())
-		}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got error logs %q, want one for each panic", lines)
 	}
 
-	if logs.Len() != 2 {
-		t.Fatalf("got %d error logs, want one for each panic", logs.Len())
+	for _, line := range lines {
+		var entry struct {
+			Error string `json:"grpc.error"`
+		}
+
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+
+		if !strings.Contains(entry.Error, "panic caught: boom") || !strings.Contains(entry.Error, "goroutine") {
+			t.Fatalf("got error log %s, want the panic and its stack", line)
+		}
 	}
 }

@@ -2,13 +2,12 @@ package llvm
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"net"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 
@@ -17,21 +16,13 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// zapLevels maps the levels of gRPC's logging interceptor to zap's.
-var zapLevels = map[logging.Level]zapcore.Level{
-	logging.LevelDebug: zapcore.DebugLevel,
-	logging.LevelInfo:  zapcore.InfoLevel,
-	logging.LevelWarn:  zapcore.WarnLevel,
-	logging.LevelError: zapcore.ErrorLevel,
-}
-
 // Cache is an LLVM compilation cache, which Xcode talks to over the socket in
 // `COMPILATION_CACHE_REMOTE_SERVICE_PATH`. It's two gRPC services: a content-addressed store of
 // objects (`CASDBService`), and a key-value store that maps the key of a compilation to the objects
 // it produced (`KeyValueDB`).
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
-	Logger *zap.Logger
+	Logger *slog.Logger
 
 	// Store is where the cache keeps its objects and values, under `llvm/cas/` and `llvm/kv/`.
 	Store store.Store
@@ -54,7 +45,7 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		grpc.ChainUnaryInterceptor(
 			logging.UnaryServerInterceptor(
 				logging.LoggerFunc(func(ctx context.Context, level logging.Level, msg string, fields ...any) {
-					c.Logger.Sugar().Logw(zapLevels[level], msg, fields...)
+					c.Logger.Log(ctx, slog.Level(level), msg, fields...)
 				}),
 				logging.WithLevels(func(code codes.Code) logging.Level {
 					if code == codes.OK {

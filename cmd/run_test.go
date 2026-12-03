@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -15,8 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"go.uber.org/zap"
 
 	httpcache "github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/store"
@@ -28,7 +27,7 @@ import (
 // cache still runs the command.
 func TestRunCached(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
-		Logger: zap.NewNop(),
+		Logger: slog.New(slog.DiscardHandler),
 		Store:  memory.NewStore(memory.Config{}),
 	})
 	defer server.Close()
@@ -93,7 +92,7 @@ func TestSaveOutput(t *testing.T) {
 	store := memory.NewStore(memory.Config{})
 
 	server := httptest.NewServer(&httpcache.Cache{
-		Logger: zap.NewNop(),
+		Logger: slog.New(slog.DiscardHandler),
 		Store:  store,
 	})
 	defer server.Close()
@@ -251,7 +250,7 @@ func TestSaveOutputKeepsSavedOutput(t *testing.T) {
 		Entries: map[string][]byte{"http/run/key": []byte("saved")},
 	})}
 
-	server := httptest.NewServer(&httpcache.Cache{Logger: zap.NewNop(), Store: saved})
+	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
 	defer server.Close()
 
 	source := filepath.Join(t.TempDir(), "out")
@@ -275,7 +274,7 @@ func TestRestoreOutput(t *testing.T) {
 	memoryStore := memory.NewStore(memory.Config{})
 
 	server := httptest.NewServer(&httpcache.Cache{
-		Logger: zap.NewNop(),
+		Logger: slog.New(slog.DiscardHandler),
 		Store:  memoryStore,
 	})
 	defer server.Close()

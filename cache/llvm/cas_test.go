@@ -6,13 +6,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zeebo/blake3"
-	"go.uber.org/zap"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	"github.com/orianna-ai/build-cache/store/memory"
@@ -21,7 +21,7 @@ import (
 func newCAS(t *testing.T) *casService {
 	return &casService{
 		Cache: &Cache{
-			Logger:  zap.NewNop(),
+			Logger:  slog.New(slog.DiscardHandler),
 			Store:   memory.NewStore(memory.Config{}),
 			TempDir: t.TempDir(),
 		},

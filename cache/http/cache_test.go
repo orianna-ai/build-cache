@@ -2,12 +2,11 @@ package http
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"go.uber.org/zap"
 
 	"github.com/orianna-ai/build-cache/store/memory"
 )
@@ -15,7 +14,7 @@ import (
 // TestCache runs the requests a ccache, Gradle or Turborepo build makes, in order, against one cache.
 func TestCache(t *testing.T) {
 	server := httptest.NewServer(&Cache{
-		Logger: zap.NewNop(),
+		Logger: slog.New(slog.DiscardHandler),
 		Store:  memory.NewStore(memory.Config{}),
 	})
 	defer server.Close()

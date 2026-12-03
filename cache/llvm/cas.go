@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 
 	"github.com/zeebo/blake3"
-	"go.uber.org/zap"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	"github.com/orianna-ai/build-cache/store"
@@ -72,7 +72,7 @@ func (c *casService) Get(
 	if errors.Is(err, store.ErrNotFound) {
 		return &casv1.CASGetResponse{Outcome: casv1.CASGetResponse_OBJECT_NOT_FOUND}, nil
 	} else if err != nil {
-		c.Logger.Warn("failed to get object", zap.Stringer("id", id), zap.Error(err))
+		c.Logger.Warn("failed to get object", slog.String("id", id.String()), slog.Any("error", err))
 		return casGetError(err), nil
 	}
 
@@ -104,7 +104,7 @@ func (c *casService) Load(
 	if errors.Is(err, store.ErrNotFound) {
 		return &casv1.CASLoadResponse{Outcome: casv1.CASLoadResponse_OBJECT_NOT_FOUND}, nil
 	} else if err != nil {
-		c.Logger.Warn("failed to load object", zap.Stringer("id", id), zap.Error(err))
+		c.Logger.Warn("failed to load object", slog.String("id", id.String()), slog.Any("error", err))
 		return casLoadError(err), nil
 	}
 
@@ -131,7 +131,7 @@ func (c *casService) Put(
 
 	id, err := c.store(ctx, references, request.GetData().GetBlob())
 	if err != nil {
-		c.Logger.Warn("failed to put object", zap.Error(err))
+		c.Logger.Warn("failed to put object", slog.Any("error", err))
 		return casPutError(err), nil
 	}
 
@@ -146,7 +146,7 @@ func (c *casService) Save(
 ) (*casv1.CASSaveResponse, error) {
 	id, err := c.store(ctx, nil, request.GetData().GetBlob())
 	if err != nil {
-		c.Logger.Warn("failed to save object", zap.Error(err))
+		c.Logger.Warn("failed to save object", slog.Any("error", err))
 		return casSaveError(err), nil
 	}
 
