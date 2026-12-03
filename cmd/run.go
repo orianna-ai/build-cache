@@ -212,25 +212,6 @@ func packOutput(writer io.Writer, source string) error {
 	return zstdWriter.Close()
 }
 
-func deleteOutput(ctx context.Context, httpAddress string, key string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, outputURL(httpAddress, key), nil)
-	if err != nil {
-		return err
-	}
-
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("failed to delete %s: %s", key, response.Status)
-	}
-
-	return nil
-}
-
 func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -261,12 +242,12 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 
 	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
 	if err != nil {
-		return errors.Join(err, deleteOutput(ctx, httpAddress, key))
+		return err
 	}
 	defer os.RemoveAll(temporary)
 
 	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
-		return errors.Join(err, deleteOutput(ctx, httpAddress, key))
+		return err
 	}
 
 	if err := os.RemoveAll(target); err != nil {
