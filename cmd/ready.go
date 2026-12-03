@@ -29,7 +29,11 @@ var readyCmd = &cobra.Command{
 			return err
 		}
 
-		return ready(cmd.Context(), "unix", llvmSocket, deadline)
+		if err := ready(cmd.Context(), "unix", llvmSocket, deadline); err != nil {
+			return err
+		}
+
+		return nil
 	},
 }
 
