@@ -5,16 +5,25 @@ import (
 	"math"
 	"net"
 
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
 	"github.com/orianna-ai/build-cache/store"
 )
+
+// zapLevels maps the levels of gRPC's logging interceptor to zap's.
+var zapLevels = map[logging.Level]zapcore.Level{
+	logging.LevelDebug: zapcore.DebugLevel,
+	logging.LevelInfo:  zapcore.InfoLevel,
+	logging.LevelWarn:  zapcore.WarnLevel,
+	logging.LevelError: zapcore.ErrorLevel,
+}
 
 // Cache is an LLVM compilation cache, which Xcode talks to over the socket in
 // `COMPILATION_CACHE_REMOTE_SERVICE_PATH`. It's two gRPC services: a content-addressed store of
@@ -35,19 +44,29 @@ type Cache struct {
 
 // Serve answers gRPC requests on `listener` until `ctx` is done, then waits for the requests in
 // flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on messages, which a
-// large object would exceed. A request whose handler panics fails with an `Internal` error, rather
-// than crashing the server, which gRPC doesn't prevent.
+// large object would exceed. A request whose handler panics fails, and is logged with its stack,
+// rather than crashing the server, which gRPC doesn't prevent. Requests that succeed are logged at
+// the debug level.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),
-		grpc.UnaryInterceptor(recovery.UnaryServerInterceptor(
-			recovery.WithRecoveryHandlerContext(func(ctx context.Context, p any) error {
-				method, _ := grpc.Method(ctx)
-				c.Logger.Error("request panicked", zap.String("method", method), zap.Any("panic", p), zap.Stack("stack"))
-				return status.Errorf(codes.Internal, "%s panicked: %v", method, p)
-			}),
-		)),
+		grpc.ChainUnaryInterceptor(
+			logging.UnaryServerInterceptor(
+				logging.LoggerFunc(func(ctx context.Context, level logging.Level, msg string, fields ...any) {
+					c.Logger.Sugar().Logw(zapLevels[level], msg, fields...)
+				}),
+				logging.WithLevels(func(code codes.Code) logging.Level {
+					if code == codes.OK {
+						return logging.LevelDebug
+					}
+
+					return logging.DefaultServerCodeToLevel(code)
+				}),
+				logging.WithLogOnEvents(logging.FinishCall),
+			),
+			recovery.UnaryServerInterceptor(),
+		),
 	)
 
 	casv1.RegisterCASDBServiceServer(server, &casService{Cache: c})

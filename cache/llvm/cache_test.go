@@ -2,12 +2,16 @@ package llvm
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -19,8 +23,9 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// serve serves a cache backed by `s` on a socket, the way Xcode reaches it, and connects to it.
-func serve(t *testing.T, s store.Store) *grpc.ClientConn {
+// serve serves a cache backed by `s` and logging to `logger` on a socket, the way Xcode reaches it,
+// and connects to it.
+func serve(t *testing.T, s store.Store, logger *zap.Logger) *grpc.ClientConn {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -31,7 +36,7 @@ func serve(t *testing.T, s store.Store) *grpc.ClientConn {
 		t.Fatal(err)
 	}
 
-	cache := &Cache{Logger: zap.NewNop(), Store: s}
+	cache := &Cache{Logger: logger, Store: s}
 
 	done := make(chan error)
 	go func() {
@@ -59,7 +64,7 @@ func serve(t *testing.T, s store.Store) *grpc.ClientConn {
 // TestServe checks that both of Xcode's services answer on the socket.
 func TestServe(t *testing.T) {
 	ctx := context.Background()
-	conn := serve(t, memory.NewStore(memory.Config{}))
+	conn := serve(t, memory.NewStore(memory.Config{}), zap.NewNop())
 
 	saved, err := casv1.NewCASDBServiceClient(conn).Save(
 		ctx,
@@ -97,16 +102,27 @@ func (panickingStore) Get(context.Context, string) (io.ReadCloser, int64, error)
 	panic("boom")
 }
 
-// TestServeRecoversPanics checks that a request whose handler panics fails with an `Internal` error,
-// and that the server keeps answering requests after it.
+// TestServeRecoversPanics checks that a request whose handler panics fails and is logged with its
+// stack, and that the server keeps answering requests after it.
 func TestServeRecoversPanics(t *testing.T) {
 	ctx := context.Background()
-	client := keyvaluev1.NewKeyValueDBClient(serve(t, panickingStore{}))
+	core, logs := observer.New(zapcore.ErrorLevel)
+	client := keyvaluev1.NewKeyValueDBClient(serve(t, panickingStore{}, zap.New(core)))
 
 	for range 2 {
 		_, err := client.GetValue(ctx, &keyvaluev1.GetValueRequest{Key: []byte("key")}, grpc.WaitForReady(true))
-		if status.Code(err) != codes.Internal {
-			t.Fatalf("got %v, want an Internal error", err)
+		if status.Code(err) != codes.Unknown {
+			t.Fatalf("got %v, want an Unknown error", err)
 		}
+	}
+
+	for _, entry := range logs.All() {
+		if !strings.Contains(fmt.Sprint(entry.ContextMap()["grpc.error"]), "panic caught: boom") {
+			t.Fatalf("got log %q with %v, want the panic and its stack", entry.Message, entry.ContextMap())
+		}
+	}
+
+	if logs.Len() != 2 {
+		t.Fatalf("got %d error logs, want one for each panic", logs.Len())
 	}
 }
