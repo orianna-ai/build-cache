@@ -76,7 +76,7 @@ func runCached(
 		return err
 	}
 
-	if errors.Is(restoreErr, store.ErrNotFound) && outputSaved(ctx, httpAddress, key) {
+	if errors.Is(restoreErr, store.ErrNotFound) && outputExists(ctx, httpAddress, key) {
 		return nil
 	}
 
@@ -87,7 +87,7 @@ func runCached(
 	return nil
 }
 
-func outputSaved(ctx context.Context, httpAddress string, key string) bool {
+func outputExists(ctx context.Context, httpAddress string, key string) bool {
 	request, err := http.NewRequestWithContext(ctx, http.MethodHead, outputURL(httpAddress, key), nil)
 	if err != nil {
 		return false
