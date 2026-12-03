@@ -254,8 +254,6 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 		return err
 	}
 
-	// Outputs are immutable, so one that can't be unpacked would never be saved over. It's deleted,
-	// so the next output saved under its key can replace it.
 	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
 	if err != nil {
 		return errors.Join(err, deleteOutput(ctx, httpAddress, key))
