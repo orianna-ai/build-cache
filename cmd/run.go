@@ -20,9 +20,6 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// errCorruptOutput is an output that's saved under its key but can't be unpacked.
-var errCorruptOutput = errors.New("corrupt output")
-
 var (
 	runKey    string
 	runOutput string
@@ -68,14 +65,6 @@ func runCached(
 		return nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, err)
-	}
-
-	// Outputs are immutable, so a corrupt one would never be saved over. It's deleted, so the output
-	// of this run can replace it.
-	if errors.Is(err, errCorruptOutput) {
-		if err := deleteOutput(ctx, httpAddress, key); err != nil {
-			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
-		}
 	}
 
 	run := exec.CommandContext(ctx, command[0], command[1:]...)
@@ -265,14 +254,16 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 		return err
 	}
 
+	// Outputs are immutable, so one that can't be unpacked would never be saved over. It's deleted,
+	// so the next output saved under its key can replace it.
 	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
 	if err != nil {
-		return fmt.Errorf("%w: %w", errCorruptOutput, err)
+		return errors.Join(err, deleteOutput(ctx, httpAddress, key))
 	}
 	defer os.RemoveAll(temporary)
 
 	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
-		return fmt.Errorf("%w: %w", errCorruptOutput, err)
+		return errors.Join(err, deleteOutput(ctx, httpAddress, key))
 	}
 
 	if err := os.RemoveAll(target); err != nil {
