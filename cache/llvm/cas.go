@@ -173,7 +173,7 @@ func (c *casService) load(
 	// The sizes are checked before each read, so a read that fails is a failure to read the object,
 	// not a sign that it's corrupt.
 	if size < headerSize(0) {
-		return nil, nil, c.deleteCorrupt(ctx, id, fmt.Sprintf("%d bytes", size))
+		return nil, nil, c.delete(ctx, id, fmt.Errorf("%s is corrupt: %d bytes", id, size))
 	}
 
 	hasher := blake3.New()
@@ -185,7 +185,8 @@ func (c *casService) load(
 	}
 
 	if count > uint64(size)/hashSize || headerSize(int(count)) > size {
-		return nil, nil, c.deleteCorrupt(ctx, id, fmt.Sprintf("%d references in %d bytes", count, size))
+		err := fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
+		return nil, nil, c.delete(ctx, id, err)
 	}
 
 	references := make([]casId, count)
@@ -199,7 +200,8 @@ func (c *casService) load(
 	}
 
 	if headerSize(len(references))+int64(dataSize) != size {
-		return nil, nil, c.deleteCorrupt(ctx, id, fmt.Sprintf("%d bytes of data in %d bytes", dataSize, size))
+		err := fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
+		return nil, nil, c.delete(ctx, id, err)
 	}
 
 	blob, err := c.read(reader, int64(dataSize), writeToDisk)
@@ -212,17 +214,16 @@ func (c *casService) load(
 			os.Remove(path)
 		}
 
-		return nil, nil, c.deleteCorrupt(ctx, id, "its contents don't match its id")
+		err := fmt.Errorf("%s is corrupt: its contents don't match its id", id)
+		return nil, nil, c.delete(ctx, id, err)
 	}
 
 	return references, blob, nil
 }
 
-// deleteCorrupt deletes the object with an `id` whose stored bytes don't match it, and returns an
-// error saying why it's corrupt.
-func (c *casService) deleteCorrupt(ctx context.Context, id casId, reason string) error {
-	err := fmt.Errorf("%s is corrupt: %s", id, reason)
-
+// delete deletes the object with an `id`, which is corrupt for the reason in `err`, and returns
+// `err`.
+func (c *casService) delete(ctx context.Context, id casId, err error) error {
 	if deleteErr := c.Store.Delete(ctx, objectKey(id)); deleteErr != nil {
 		return errors.Join(err, deleteErr)
 	}
