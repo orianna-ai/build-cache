@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/spf13/cobra"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -134,12 +134,12 @@ func saveOutput(ctx context.Context, httpAddress string, key string, source stri
 }
 
 func packOutput(writer io.Writer, source string) error {
-	gzipWriter, err := gzip.NewWriterLevel(writer, gzip.BestSpeed)
+	zstdWriter, err := zstd.NewWriter(writer)
 	if err != nil {
 		return err
 	}
 
-	tarWriter := tar.NewWriter(gzipWriter)
+	tarWriter := tar.NewWriter(zstdWriter)
 
 	err = filepath.WalkDir(source, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -204,7 +204,7 @@ func packOutput(writer io.Writer, source string) error {
 		return err
 	}
 
-	return gzipWriter.Close()
+	return zstdWriter.Close()
 }
 
 func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
@@ -225,23 +225,23 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
-	gzipReader, err := gzip.NewReader(response.Body)
+	zstdReader, err := zstd.NewReader(response.Body)
 	if err != nil {
 		return err
 	}
-	defer gzipReader.Close()
+	defer zstdReader.Close()
 
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
 
-	temporary, err := unpackOutput(tar.NewReader(gzipReader), filepath.Dir(target))
+	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(temporary)
 
-	if _, err := io.Copy(io.Discard, gzipReader); err != nil {
+	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
 		return err
 	}
 
