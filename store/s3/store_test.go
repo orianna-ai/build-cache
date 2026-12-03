@@ -219,7 +219,6 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 	fake.partsSent = make(chan struct{}, 1)
 	fake.throttled = 1
 
-	// The transfer manager sends a body in parts once it's read more than 16 MiB of it.
 	const threshold = 16 << 20
 
 	want := bytes.Repeat([]byte("0123456789abcdef"), (threshold+(8<<20))/16)
