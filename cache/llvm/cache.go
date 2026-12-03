@@ -7,6 +7,8 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
@@ -32,11 +34,13 @@ type Cache struct {
 
 // Serve answers gRPC requests on `listener` until `ctx` is done, then waits for the requests in
 // flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on messages, which a
-// large object would exceed.
+// large object would exceed. A request whose handler panics fails with an `Internal` error, rather
+// than crashing the server, which gRPC doesn't prevent.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),
+		grpc.UnaryInterceptor(c.recoverPanics),
 	)
 
 	casv1.RegisterCASDBServiceServer(server, &casService{Cache: c})
@@ -48,4 +52,26 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	}()
 
 	return server.Serve(listener)
+}
+
+func (c *Cache) recoverPanics(
+	ctx context.Context,
+	request any,
+	info *grpc.UnaryServerInfo,
+	handler grpc.UnaryHandler,
+) (response any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.Logger.Error(
+				"request panicked",
+				zap.String("method", info.FullMethod),
+				zap.Any("panic", r),
+				zap.Stack("stack"),
+			)
+
+			err = status.Errorf(codes.Internal, "%s panicked: %v", info.FullMethod, r)
+		}
+	}()
+
+	return handler(ctx, request)
 }

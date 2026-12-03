@@ -8,7 +8,9 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
@@ -74,5 +76,20 @@ func TestServe(t *testing.T) {
 
 	if got.GetOutcome() != keyvaluev1.GetValueResponse_KEY_NOT_FOUND {
 		t.Fatalf("got outcome %s, want KEY_NOT_FOUND", got.GetOutcome())
+	}
+}
+
+// TestRecoverPanics checks that a handler's panic fails its request with an `Internal` error rather
+// than crashing the server.
+func TestRecoverPanics(t *testing.T) {
+	cache := &Cache{Logger: zap.NewNop()}
+	info := &grpc.UnaryServerInfo{FullMethod: "/service/Method"}
+
+	_, err := cache.recoverPanics(context.Background(), nil, info, func(context.Context, any) (any, error) {
+		panic("boom")
+	})
+
+	if status.Code(err) != codes.Internal {
+		t.Fatalf("got %v, want an Internal error", err)
 	}
 }
