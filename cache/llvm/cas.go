@@ -53,7 +53,9 @@ func (i casId) String() string {
 // An object is stored exactly the way LLVM hashes it: the number of references, each reference's
 // hash, the size of the data, and then the data, with every number a little-endian `uint64`. Its
 // id is the BLAKE3 hash of what's stored, so every object is checked against its id as it's read
-// back, and a corrupt one is an error rather than a wrong compilation.
+// back, and a corrupt one is an error rather than a wrong compilation. Objects are immutable, so a
+// corrupt one would never be replaced, and it's deleted when it's found instead, so that the next
+// build to produce it stores it again.
 type casService struct {
 	casv1.UnimplementedCASDBServiceServer
 	*Cache
@@ -168,30 +170,37 @@ func (c *casService) load(
 	}
 	defer body.Close()
 
+	if size < headerSize(0) {
+		err := fmt.Errorf("%s is corrupt: %d bytes", id, size)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
+	}
+
 	hasher := blake3.New()
 	reader := io.TeeReader(body, hasher)
 
 	var count uint64
 	if err := binary.Read(reader, binary.LittleEndian, &count); err != nil {
-		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+		return nil, nil, err
 	}
 
-	if count > uint64(size)/hashSize {
-		return nil, nil, fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
+	if count > uint64(size)/hashSize || headerSize(int(count)) > size {
+		err := fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	references := make([]casId, count)
 	if err := binary.Read(reader, binary.LittleEndian, references); err != nil {
-		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+		return nil, nil, err
 	}
 
 	var dataSize uint64
 	if err := binary.Read(reader, binary.LittleEndian, &dataSize); err != nil {
-		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+		return nil, nil, err
 	}
 
 	if headerSize(len(references))+int64(dataSize) != size {
-		return nil, nil, fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
+		err := fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	blob, err := c.read(reader, int64(dataSize), writeToDisk)
@@ -204,7 +213,8 @@ func (c *casService) load(
 			os.Remove(path)
 		}
 
-		return nil, nil, fmt.Errorf("%s is corrupt: its contents don't match its id", id)
+		err := fmt.Errorf("%s is corrupt: its contents don't match its id", id)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	return references, blob, nil
