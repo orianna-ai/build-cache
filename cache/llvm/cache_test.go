@@ -2,6 +2,7 @@ package llvm
 
 import (
 	"context"
+	"io"
 	"net"
 	"path/filepath"
 	"testing"
@@ -14,12 +15,14 @@ import (
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
+	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestServe checks that both of Xcode's services answer on the socket, the way Xcode reaches
-// them.
-func TestServe(t *testing.T) {
+// serve serves a cache backed by `s` on a socket, the way Xcode reaches it, and connects to it.
+func serve(t *testing.T, s store.Store) *grpc.ClientConn {
+	t.Helper()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	path := filepath.Join(t.TempDir(), "xcode.sock")
 
@@ -28,10 +31,7 @@ func TestServe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cache := &Cache{
-		Logger: zap.NewNop(),
-		Store:  memory.NewStore(memory.Config{}),
-	}
+	cache := &Cache{Logger: zap.NewNop(), Store: s}
 
 	done := make(chan error)
 	go func() {
@@ -50,7 +50,16 @@ func TestServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+
+	t.Cleanup(func() { conn.Close() })
+
+	return conn
+}
+
+// TestServe checks that both of Xcode's services answer on the socket.
+func TestServe(t *testing.T) {
+	ctx := context.Background()
+	conn := serve(t, memory.NewStore(memory.Config{}))
 
 	saved, err := casv1.NewCASDBServiceClient(conn).Save(
 		ctx,
@@ -79,17 +88,25 @@ func TestServe(t *testing.T) {
 	}
 }
 
-// TestRecoverPanics checks that a handler's panic fails its request with an `Internal` error rather
-// than crashing the server.
-func TestRecoverPanics(t *testing.T) {
-	cache := &Cache{Logger: zap.NewNop()}
-	info := &grpc.UnaryServerInfo{FullMethod: "/service/Method"}
+// panickingStore panics on every `Get`.
+type panickingStore struct {
+	store.Store
+}
 
-	_, err := cache.recoverPanics(context.Background(), nil, info, func(context.Context, any) (any, error) {
-		panic("boom")
-	})
+func (panickingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
+	panic("boom")
+}
 
-	if status.Code(err) != codes.Internal {
-		t.Fatalf("got %v, want an Internal error", err)
+// TestServeRecoversPanics checks that a request whose handler panics fails with an `Internal` error,
+// and that the server keeps answering requests after it.
+func TestServeRecoversPanics(t *testing.T) {
+	ctx := context.Background()
+	client := keyvaluev1.NewKeyValueDBClient(serve(t, panickingStore{}))
+
+	for range 2 {
+		_, err := client.GetValue(ctx, &keyvaluev1.GetValueRequest{Key: []byte("key")}, grpc.WaitForReady(true))
+		if status.Code(err) != codes.Internal {
+			t.Fatalf("got %v, want an Internal error", err)
+		}
 	}
 }

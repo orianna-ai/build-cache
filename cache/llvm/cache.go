@@ -5,6 +5,7 @@ import (
 	"math"
 	"net"
 
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -40,7 +41,13 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),
-		grpc.UnaryInterceptor(c.recoverPanics),
+		grpc.UnaryInterceptor(recovery.UnaryServerInterceptor(
+			recovery.WithRecoveryHandlerContext(func(ctx context.Context, p any) error {
+				method, _ := grpc.Method(ctx)
+				c.Logger.Error("request panicked", zap.String("method", method), zap.Any("panic", p), zap.Stack("stack"))
+				return status.Errorf(codes.Internal, "%s panicked: %v", method, p)
+			}),
+		)),
 	)
 
 	casv1.RegisterCASDBServiceServer(server, &casService{Cache: c})
@@ -52,26 +59,4 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	}()
 
 	return server.Serve(listener)
-}
-
-func (c *Cache) recoverPanics(
-	ctx context.Context,
-	request any,
-	info *grpc.UnaryServerInfo,
-	handler grpc.UnaryHandler,
-) (response any, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			c.Logger.Error(
-				"request panicked",
-				zap.String("method", info.FullMethod),
-				zap.Any("panic", r),
-				zap.Stack("stack"),
-			)
-
-			err = status.Errorf(codes.Internal, "%s panicked: %v", info.FullMethod, r)
-		}
-	}()
-
-	return handler(ctx, request)
 }
