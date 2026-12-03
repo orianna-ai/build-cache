@@ -87,9 +87,25 @@ func outputURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
+// saveOutput saves `source` under `key`, unless an output is already saved there, such as one
+// another machine saved while the command ran. Outputs are immutable, so that one is kept, and this
+// one isn't even packed.
 func saveOutput(ctx context.Context, httpAddress string, key string, source string) error {
 	if _, err := os.Lstat(source); err != nil {
 		return err
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodHead, outputURL(httpAddress, key), nil)
+	if err != nil {
+		return err
+	}
+
+	if response, err := http.DefaultClient.Do(request); err == nil {
+		response.Body.Close()
+
+		if response.StatusCode == http.StatusOK {
+			return nil
+		}
 	}
 
 	reader, writer := io.Pipe()
@@ -99,7 +115,7 @@ func saveOutput(ctx context.Context, httpAddress string, key string, source stri
 		writer.CloseWithError(packOutput(writer, source))
 	}()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPut, outputURL(httpAddress, key), reader)
+	request, err = http.NewRequestWithContext(ctx, http.MethodPut, outputURL(httpAddress, key), reader)
 	if err != nil {
 		return err
 	}

@@ -233,6 +233,41 @@ func readTestOutput(t *testing.T, reader io.Reader, modTime time.Time) []string 
 	}
 }
 
+// putCountingStore counts the entries put in it.
+type putCountingStore struct {
+	store.Store
+	puts int
+}
+
+func (s *putCountingStore) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	s.puts++
+	return s.Store.Put(ctx, key, body, size)
+}
+
+// TestSaveOutputKeepsSavedOutput checks that an output already saved under a key is kept, without
+// sending another.
+func TestSaveOutputKeepsSavedOutput(t *testing.T) {
+	saved := &putCountingStore{Store: memory.NewStore(memory.Config{
+		Entries: map[string][]byte{"http/run/key": []byte("saved")},
+	})}
+
+	server := httptest.NewServer(&httpcache.Cache{Logger: zap.NewNop(), Store: saved})
+	defer server.Close()
+
+	source := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(source, []byte("built"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := saveOutput(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", source); err != nil {
+		t.Fatal(err)
+	}
+
+	if saved.puts != 0 {
+		t.Fatalf("got %d puts, want the saved output kept", saved.puts)
+	}
+}
+
 // TestRestoreOutput restores stored directories and files over what's at the target path, with
 // their modes and modification times, and checks that a missing key, a corrupt download or an
 // output that reaches outside its root leaves the path alone.

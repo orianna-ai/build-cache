@@ -126,12 +126,14 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 // Put streams `body` to the bucket. A body of up to 16 MiB is sent in one `PutObject`, and a larger
 // one in parts, several at a time, as it's read, so its size needn't be known and it can be larger
 // than the 5 GiB a `PutObject` can take. Every request is sent from a buffer, so the SDK can retry
-// one that fails, such as one R2 rejects with a 429.
+// one that fails, such as one R2 rejects with a 429. The upload is conditional on there being no
+// object at `key`, so an object that's already there is kept, though the body is still sent.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	input := &transfermanager.UploadObjectInput{
-		Body:   body,
-		Bucket: aws.String(s.config.Bucket),
-		Key:    aws.String(s.key(key)),
+		Body:        body,
+		Bucket:      aws.String(s.config.Bucket),
+		IfNoneMatch: aws.String("*"),
+		Key:         aws.String(s.key(key)),
 	}
 
 	if size >= 0 {
@@ -139,6 +141,11 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	}
 
 	_, err := s.transfers.UploadObject(ctx, input)
+
+	var responseError *awshttp.ResponseError
+	if errors.As(err, &responseError) && responseError.HTTPStatusCode() == http.StatusPreconditionFailed {
+		return nil
+	}
 
 	return err
 }
