@@ -8,36 +8,45 @@ import (
 	"time"
 )
 
-// TestReady checks that ready fails at once with nothing listening, and that with a timeout it
-// returns once a server starts listening.
+// TestReady checks that ready fails with nothing listening, even with --wait once its timeout
+// passes, and that with --wait it returns once the server starts listening.
 func TestReady(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "llvm.sock")
-	addresses := [][2]string{{"unix", socket}}
+	previous := llvmSocket
+	llvmSocket = filepath.Join(t.TempDir(), "llvm.sock")
+	t.Cleanup(func() { llvmSocket = previous })
+	readyCmd.SetContext(context.Background())
 
-	if err := ready(context.Background(), 0, addresses); err == nil {
+	run := func(wait bool, timeout time.Duration) error {
+		readyWait, readyTimeout = wait, timeout
+		return readyCmd.RunE(readyCmd, nil)
+	}
+
+	if err := run(false, 0); err == nil {
 		t.Fatal("got nil, want an error with nothing listening")
 	}
 
-	if err := ready(context.Background(), 200*time.Millisecond, addresses); err == nil {
+	if err := run(true, 200*time.Millisecond); err == nil {
 		t.Fatal("got nil, want an error with nothing listening within the timeout")
 	}
 
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 
-		listener, err := net.Listen("unix", socket)
-		if err != nil {
-			return
-		}
+		for _, address := range [][2]string{{"tcp", httpAddress}, {"unix", llvmSocket}} {
+			listener, err := net.Listen(address[0], address[1])
+			if err != nil {
+				return
+			}
 
-		t.Cleanup(func() { listener.Close() })
+			t.Cleanup(func() { listener.Close() })
+		}
 	}()
 
-	if err := ready(context.Background(), 5*time.Second, addresses); err != nil {
+	if err := run(true, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := ready(context.Background(), 0, addresses); err != nil {
+	if err := run(false, 0); err != nil {
 		t.Fatal(err)
 	}
 }
