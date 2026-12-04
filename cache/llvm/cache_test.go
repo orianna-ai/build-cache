@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -154,5 +156,33 @@ func TestServeRecoversPanics(t *testing.T) {
 		if !strings.Contains(entry.Error, "panic caught: boom") || !strings.Contains(entry.Error, "goroutine") {
 			t.Fatalf("got error log %s, want the panic and its stack", line)
 		}
+	}
+}
+
+// TestServeEmptiesTempDir checks that objects a client left in the temporary directory are removed
+// when the cache starts.
+func TestServeEmptiesTempDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "llvm")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "object-left"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "xcode.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: memory.NewStore(memory.Config{}), TempDir: dir}
+	cache.Serve(ctx, listener)
+
+	if _, err := os.Stat(filepath.Join(dir, "object-left")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("got %v, want the object removed", err)
 	}
 }
