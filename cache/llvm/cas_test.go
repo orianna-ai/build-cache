@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeebo/blake3"
 
@@ -248,6 +249,33 @@ func TestCASTempDir(t *testing.T) {
 
 	if data := contents(t, got.GetData().GetBlob()); data != "hello" {
 		t.Fatalf("got %q, want %q", data, "hello")
+	}
+}
+
+// TestRemoveAbandonedObjects checks that objects older than an hour are removed, and newer ones,
+// which a request could still be using, are kept.
+func TestRemoveAbandonedObjects(t *testing.T) {
+	cas := newCAS(t)
+
+	for _, name := range []string{"object-old", "object-new"} {
+		if err := os.WriteFile(filepath.Join(cas.TempDir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(cas.TempDir, "object-old"), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	cas.removeAbandonedObjects()
+
+	if _, err := os.Stat(filepath.Join(cas.TempDir, "object-old")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("got %v, want object-old removed", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(cas.TempDir, "object-new")); err != nil {
+		t.Fatalf("got %v, want object-new kept", err)
 	}
 }
 

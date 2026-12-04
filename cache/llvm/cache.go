@@ -5,6 +5,9 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
@@ -37,8 +40,10 @@ type Cache struct {
 // flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on messages, which a
 // large object would exceed. A request whose handler panics fails, and is logged with its stack,
 // rather than crashing the server, which gRPC doesn't prevent. Requests that succeed are logged at
-// the debug level.
+// the debug level. Objects left in `TempDir` by a client that never moved them are removed first.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
+	c.removeAbandonedObjects()
+
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),
@@ -69,4 +74,20 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	}()
 
 	return server.Serve(listener)
+}
+
+// removeAbandonedObjects removes the objects in `TempDir` that are older than any request could
+// still be using, which a client left behind by exiting before it moved them.
+func (c *Cache) removeAbandonedObjects() {
+	if c.TempDir == "" {
+		return
+	}
+
+	paths, _ := filepath.Glob(filepath.Join(c.TempDir, "object-*"))
+
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > time.Hour {
+			os.Remove(path)
+		}
+	}
 }
