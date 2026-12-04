@@ -21,6 +21,15 @@ var llvmSocket = func() string {
 	return filepath.Join(home, ".build-cache", "llvm.sock")
 }()
 
+// llvmTempDir is next to Xcode's own cache, which is in DerivedData unless a project moves it, so
+// the files Xcode is given can be moved into its cache without crossing volumes.
+var llvmTempDir = func() string {
+	home, err := os.UserHomeDir()
+	cobra.CheckErr(err)
+
+	return filepath.Join(home, "Library", "Developer", "Xcode", "DerivedData", "build-cache.noindex")
+}()
+
 var version = "dev"
 
 var rootCmd = &cobra.Command{

@@ -225,6 +225,32 @@ func TestCASRoundTrip(t *testing.T) {
 	}
 }
 
+// TestCASTempDir checks that an object Xcode asks for on disk is written to the temporary directory,
+// which is created if it doesn't exist, since it can be removed while the cache is serving.
+func TestCASTempDir(t *testing.T) {
+	ctx := context.Background()
+	cas := newCAS(t)
+	cas.TempDir = filepath.Join(cas.TempDir, "missing")
+
+	put, err := cas.Put(ctx, &casv1.CASPutRequest{Data: &casv1.CASObject{Blob: inline("hello")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := cas.Get(ctx, &casv1.CASGetRequest{CasId: put.GetCasId(), WriteToDisk: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if path := got.GetData().GetBlob().GetFilePath(); filepath.Dir(path) != cas.TempDir {
+		t.Fatalf("got %q, want a file in %q", path, cas.TempDir)
+	}
+
+	if data := contents(t, got.GetData().GetBlob()); data != "hello" {
+		t.Fatalf("got %q, want %q", data, "hello")
+	}
+}
+
 // TestCASMissing checks that an object that was never stored is a miss rather than an error.
 func TestCASMissing(t *testing.T) {
 	ctx := context.Background()

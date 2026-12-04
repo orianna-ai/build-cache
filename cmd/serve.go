@@ -9,6 +9,7 @@ import (
 var serverConfig = cache.Config{
 	HTTPAddress: httpAddress,
 	LLVMSocket:  llvmSocket,
+	LLVMTempDir: llvmTempDir,
 }
 
 var serveCmd = &cobra.Command{

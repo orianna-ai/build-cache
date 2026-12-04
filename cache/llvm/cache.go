@@ -28,8 +28,8 @@ type Cache struct {
 	Store store.Store
 
 	// TempDir is where objects are written when Xcode asks for them on disk rather than inline. Xcode
-	// moves the files it's given, so it must be on the same volume as Xcode's own cache. The default
-	// is `os.TempDir`.
+	// moves the files it's given, so it must be on the same volume as Xcode's own cache. It's created
+	// if it doesn't exist. The default is `os.TempDir`.
 	TempDir string
 }
 
