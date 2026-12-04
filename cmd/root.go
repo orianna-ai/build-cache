@@ -27,7 +27,7 @@ var llvmTempDir = func() string {
 	home, err := os.UserHomeDir()
 	cobra.CheckErr(err)
 
-	return filepath.Join(home, ".cache", "build-cache")
+	return filepath.Join(home, ".cache", "build-cache", "llvm")
 }()
 
 var version = "dev"
