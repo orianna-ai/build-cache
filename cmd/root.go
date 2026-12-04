@@ -21,8 +21,6 @@ var llvmSocket = func() string {
 	return filepath.Join(home, ".build-cache", "llvm.sock")
 }()
 
-// llvmTempDir is in the home directory, like Xcode's own cache, so the files Xcode is given can be
-// moved into its cache without crossing volumes.
 var llvmTempDir = func() string {
 	home, err := os.UserHomeDir()
 	cobra.CheckErr(err)
