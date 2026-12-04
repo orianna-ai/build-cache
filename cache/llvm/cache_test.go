@@ -180,7 +180,9 @@ func TestServeEmptiesTempDir(t *testing.T) {
 	cancel()
 
 	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: memory.NewStore(memory.Config{}), TempDir: dir}
-	cache.Serve(ctx, listener)
+	if err := cache.Serve(ctx, listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		t.Fatal(err)
+	}
 
 	if _, err := os.Stat(filepath.Join(dir, "object-left")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("got %v, want the object removed", err)
