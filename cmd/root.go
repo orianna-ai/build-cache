@@ -21,6 +21,13 @@ var llvmSocket = func() string {
 	return filepath.Join(home, ".build-cache", "llvm.sock")
 }()
 
+var llvmTempDir = func() string {
+	home, err := os.UserHomeDir()
+	cobra.CheckErr(err)
+
+	return filepath.Join(home, ".build-cache", "llvm")
+}()
+
 var version = "dev"
 
 var rootCmd = &cobra.Command{

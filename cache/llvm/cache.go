@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"os"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
@@ -28,8 +29,8 @@ type Cache struct {
 	Store store.Store
 
 	// TempDir is where objects are written when Xcode asks for them on disk rather than inline. Xcode
-	// moves the files it's given, so it must be on the same volume as Xcode's own cache. The default
-	// is `os.TempDir`.
+	// moves the files it's given, so it must be on the same volume as Xcode's own cache. It's created
+	// if it doesn't exist. The default is `os.TempDir`.
 	TempDir string
 }
 
@@ -37,8 +38,14 @@ type Cache struct {
 // flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on messages, which a
 // large object would exceed. A request whose handler panics fails, and is logged with its stack,
 // rather than crashing the server, which gRPC doesn't prevent. Requests that succeed are logged at
-// the debug level.
+// the debug level. `TempDir` is emptied first, of objects a client exited before moving.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
+	if c.TempDir != "" {
+		if err := os.RemoveAll(c.TempDir); err != nil {
+			return err
+		}
+	}
+
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),

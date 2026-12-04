@@ -231,7 +231,13 @@ func (c *casService) read(reader io.Reader, size int64, writeToDisk bool) (*casv
 		return &casv1.CASBytes{Contents: &casv1.CASBytes_Data{Data: data}}, nil
 	}
 
-	file, err := os.CreateTemp(c.TempDir, "build-cache-*")
+	if c.TempDir != "" {
+		if err := os.MkdirAll(c.TempDir, 0o755); err != nil {
+			return nil, err
+		}
+	}
+
+	file, err := os.CreateTemp(c.TempDir, "object-*")
 	if err != nil {
 		return nil, err
 	}

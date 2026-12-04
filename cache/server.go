@@ -63,8 +63,9 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 
 		server.llvmListener = listener
 		server.llvmCache = &llvm.Cache{
-			Logger: logger,
-			Store:  store,
+			Logger:  logger,
+			Store:   store,
+			TempDir: config.LLVMTempDir,
 		}
 	}
 
