@@ -65,7 +65,8 @@ To replace an output that's cached but wrong, run the command with `--reset`.
 To export metrics, set the standard OpenTelemetry environment variables, for example
 `OTEL_METRICS_EXPORTER=otlp` and `OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_METRICS_EXPORTER=prometheus`
 to serve them on `localhost:9464/metrics`. build-cache records OpenTelemetry's standard server
-metrics, `http.server.request.duration` and `rpc.server.call.duration`.
+metrics, `http.server.request.duration` and `rpc.server.call.duration`, and each request to the bucket
+as `http.client.request.duration`, with its status code, so throttling shows up as a `429`.
 
 ## How it works
 
