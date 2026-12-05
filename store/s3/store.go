@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -90,11 +91,6 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
-
-	if statusCode(err) == http.StatusNotFound {
-		return nil
-	}
-
 	return err
 }
 
@@ -114,7 +110,9 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		Key:    aws.String(s.key(key)),
 	})
 
-	if statusCode(err) == http.StatusNotFound {
+	var noSuchKey *types.NoSuchKey
+	var notFound *types.NotFound
+	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
 		return nil, 0, store.ErrNotFound
 	} else if err != nil {
 		return nil, 0, err
@@ -146,7 +144,8 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 
 	_, err := s.transfers.UploadObject(ctx, input)
 
-	if statusCode(err) == http.StatusTooManyRequests && s.exists(ctx, key) {
+	var responseError *awshttp.ResponseError
+	if errors.As(err, &responseError) && responseError.HTTPStatusCode() == http.StatusTooManyRequests && s.exists(ctx, key) {
 		return nil
 	}
 
@@ -181,7 +180,8 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 		Key:    aws.String(s.key(key)),
 	})
 
-	if statusCode(err) == http.StatusNotFound {
+	var notFound *types.NotFound
+	if errors.As(err, &notFound) {
 		return 0, store.ErrNotFound
 	} else if err != nil {
 		return 0, err
@@ -225,14 +225,4 @@ func (s *Store) read(ctx context.Context, method string, key string) (io.ReadClo
 
 func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
-}
-
-// statusCode returns the HTTP status an S3 request failed with, or 0.
-func statusCode(err error) int {
-	var responseError *awshttp.ResponseError
-	if errors.As(err, &responseError) {
-		return responseError.HTTPStatusCode()
-	}
-
-	return 0
 }
