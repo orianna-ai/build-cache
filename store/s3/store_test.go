@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,104 +13,96 @@ import (
 	"testing"
 	"time"
 
+	"github.com/johannesboyne/gofakes3"
+	"github.com/johannesboyne/gofakes3/backend/s3mem"
+
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// fakeS3 is just enough of S3's path-style API to store, read and delete objects, in one request
-// or in parts, and to read byte ranges of them, which it counts. It rejects its first `throttled` uploads, of objects or parts, with a 429,
-// like R2 does under load.
+// fakeS3 is a gofakes3 server with a bucket called `bucket`. It counts byte-range reads, and
+// rejects its first `throttled` uploads, of objects or parts, with a 429, like R2 does under load.
 type fakeS3 struct {
-	mutex     sync.Mutex
-	objects   map[string][]byte
-	parts     map[string]map[int][]byte
-	partsSent chan struct{}
-	ranges    int
-	throttled int
+	backend    *s3mem.Backend
+	server     http.Handler
+	mutex      sync.Mutex
+	partsSent  chan struct{}
+	ranges     int
+	throttled  int
+	onThrottle func(key string)
 }
 
 func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	body, _ := io.ReadAll(request.Body)
-	query := request.URL.Query()
+	key := strings.TrimPrefix(request.URL.Path, "/bucket/")
 
 	f.mutex.Lock()
-	defer f.mutex.Unlock()
-
-	object, found := f.objects[request.URL.Path]
-
+	throttle := request.Method == http.MethodPut && f.throttled > 0
 	switch {
-	case request.Method == http.MethodPost && query.Has("uploads"):
-		id := strconv.Itoa(len(f.parts))
-		f.parts[id] = map[int][]byte{}
-		_, _ = io.WriteString(writer, "<InitiateMultipartUploadResult><UploadId>"+id+"</UploadId></InitiateMultipartUploadResult>")
+	case throttle:
+		f.throttled--
+	case request.Method == http.MethodGet && request.Header.Get("Range") != "":
+		f.ranges++
+	}
+	f.mutex.Unlock()
 
-	case request.Method == http.MethodPost && query.Has("uploadId"):
-		parts := f.parts[query.Get("uploadId")]
+	if throttle {
+		_, _ = io.Copy(io.Discard, request.Body)
 
-		var object []byte
-		for number := 1; number <= len(parts); number++ {
-			object = append(object, parts[number]...)
+		if f.onThrottle != nil {
+			f.onThrottle(key)
 		}
 
-		f.objects[request.URL.Path] = object
-		delete(f.parts, query.Get("uploadId"))
-		_, _ = io.WriteString(writer, `<CompleteMultipartUploadResult><ETag>"object"</ETag></CompleteMultipartUploadResult>`)
-
-	case request.Method == http.MethodPut && f.throttled > 0:
-		f.throttled--
 		writer.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(writer, "<Error><Code>ServiceUnavailable</Code></Error>")
 
-	case request.Method == http.MethodPut && query.Has("uploadId"):
-		number, _ := strconv.Atoi(query.Get("partNumber"))
-		f.parts[query.Get("uploadId")][number] = body
-		writer.Header().Set("ETag", strconv.Quote(strconv.Itoa(number)))
+		return
+	}
 
-		if f.partsSent != nil {
-			select {
-			case f.partsSent <- struct{}{}:
-			default:
-			}
+	f.server.ServeHTTP(writer, request)
+
+	if request.Method == http.MethodPut && request.URL.Query().Has("uploadId") && f.partsSent != nil {
+		select {
+		case f.partsSent <- struct{}{}:
+		default:
 		}
-
-	case request.Method == http.MethodPut:
-		f.objects[request.URL.Path] = body
-
-	case request.Method == http.MethodDelete && query.Has("uploadId"):
-		delete(f.parts, query.Get("uploadId"))
-		writer.WriteHeader(http.StatusNoContent)
-
-	case request.Method == http.MethodDelete:
-		delete(f.objects, request.URL.Path)
-		writer.WriteHeader(http.StatusNoContent)
-
-	case request.Method == http.MethodGet, request.Method == http.MethodHead:
-		if !found {
-			writer.WriteHeader(http.StatusNotFound)
-			_, _ = io.WriteString(writer, "<Error><Code>NoSuchKey</Code></Error>")
-			return
-		}
-
-		var start, end int
-		if _, err := fmt.Sscanf(request.Header.Get("Range"), "bytes=%d-%d", &start, &end); err == nil {
-			end = min(end, len(object)-1)
-			f.ranges++
-			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(object)))
-			writer.Header().Set("Content-Length", strconv.Itoa(end-start+1))
-			writer.WriteHeader(http.StatusPartialContent)
-			_, _ = writer.Write(object[start : end+1])
-			return
-		}
-
-		writer.Header().Set("Content-Length", strconv.Itoa(len(object)))
-		_, _ = writer.Write(object)
 	}
 }
 
-func newFakeS3(t *testing.T) (*Store, *fakeS3) {
+// put stores `data` at `key` in the bucket, as another client would.
+func (f *fakeS3) put(t *testing.T, key string, data []byte) {
+	t.Helper()
+
+	if _, err := f.backend.PutObject("bucket", key, nil, bytes.NewReader(data), int64(len(data)), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// object returns the object at `key` in the bucket, or false if there's none.
+func (f *fakeS3) object(key string) ([]byte, bool) {
+	object, err := f.backend.GetObject("bucket", key, nil)
+	if err != nil {
+		return nil, false
+	}
+	defer object.Contents.Close()
+
+	data, err := io.ReadAll(object.Contents)
+
+	return data, err == nil
+}
+
+func newFake(t *testing.T) *fakeS3 {
 	t.Setenv("AWS_ACCESS_KEY_ID", "access-key-id")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret-access-key")
 
-	fake := &fakeS3{objects: map[string][]byte{}, parts: map[string]map[int][]byte{}}
+	backend := s3mem.New()
+	if err := backend.CreateBucket("bucket"); err != nil {
+		t.Fatal(err)
+	}
+
+	return &fakeS3{backend: backend, server: gofakes3.New(backend).Server()}
+}
+
+func newFakeS3(t *testing.T) (*Store, *fakeS3) {
+	fake := newFake(t)
 
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
@@ -148,8 +139,8 @@ func TestStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, found := fake.objects["/bucket/owner/name/key"]; !found {
-		t.Fatalf("got objects %v, want /bucket/owner/name/key", fake.objects)
+	if _, found := fake.object("owner/name/key"); !found {
+		t.Fatal("got no object at owner/name/key")
 	}
 
 	size, err := s.Stat(ctx, "key")
@@ -204,10 +195,60 @@ func TestPutRetriesThrottledUploads(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if got := string(fake.objects["/bucket/owner/name/key"]); got != "hello world" {
+			if got, _ := fake.object("owner/name/key"); string(got) != "hello world" {
 				t.Fatalf("got %q, want %q", got, "hello world")
 			}
 		})
+	}
+}
+
+// TestPutKeepsExistingObjects checks that Put skips keys that exist and stores ones that don't.
+func TestPutKeepsExistingObjects(t *testing.T) {
+	sizes := map[string]int{"small": 5, "large": 20 << 20}
+
+	for name, size := range sizes {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, fake := newFakeS3(t)
+			fake.put(t, "owner/name/key", []byte("saved"))
+
+			if err := s.Put(ctx, "key", bytes.NewReader(make([]byte, size)), -1); err != nil {
+				t.Fatal(err)
+			}
+
+			if object, _ := fake.object("owner/name/key"); string(object) != "saved" {
+				t.Fatalf("got %d bytes, want the saved object kept", len(object))
+			}
+
+			if err := s.Put(ctx, "other", bytes.NewReader(make([]byte, size)), -1); err != nil {
+				t.Fatal(err)
+			}
+
+			if object, _ := fake.object("owner/name/other"); len(object) != size {
+				t.Fatalf("got %d bytes, want %d", len(object), size)
+			}
+		})
+	}
+}
+
+// TestPutChecksThrottledUploads checks that a throttled Put succeeds only if the object exists.
+func TestPutChecksThrottledUploads(t *testing.T) {
+	ctx := context.Background()
+	s, fake := newFakeS3(t)
+	fake.throttled = 100
+
+	if err := s.Put(ctx, "missing", strings.NewReader("hello"), 5); err == nil {
+		t.Fatal("got no error for a throttled upload no one else stored")
+	}
+
+	fake.onThrottle = func(key string) {
+		if key == "owner/name/key" {
+			fake.put(t, key, []byte("hello"))
+		}
+	}
+
+	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); err != nil {
+		t.Fatalf("got %v, want the object another client stored to count", err)
 	}
 }
 
@@ -268,7 +309,7 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 
 	wait(done, "got Put still running after the body ended")
 
-	if got := fake.objects["/bucket/owner/name/key"]; !bytes.Equal(got, want) {
+	if got, _ := fake.object("owner/name/key"); !bytes.Equal(got, want) {
 		t.Fatalf("got %d bytes, want the %d bytes written", len(got), len(want))
 	}
 }
@@ -279,7 +320,7 @@ func TestGetDownloadsLargeObjectsInRanges(t *testing.T) {
 	s, fake := newFakeS3(t)
 
 	want := bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16)
-	fake.objects["/bucket/owner/name/key"] = want
+	fake.put(t, "owner/name/key", want)
 
 	body, size, err := s.Get(context.Background(), "key")
 	if err != nil {
@@ -330,12 +371,12 @@ func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
 	}
 }
 
-// fakeReadEndpoint serves `objects` over plain HTTP, the way an R2 bucket's custom domain does, to
+// fakeReadEndpoint serves the bucket over plain HTTP, the way an R2 bucket's custom domain does, to
 // requests whose `x-build-cache-key` header is `key`, and rejects the rest with a 403 like a WAF
 // rule.
 type fakeReadEndpoint struct {
 	key      string
-	objects  map[string][]byte
+	s3       *fakeS3
 	requests int
 }
 
@@ -347,7 +388,7 @@ func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 		return
 	}
 
-	object, found := f.objects["/bucket"+request.URL.Path]
+	object, found := f.s3.object(strings.TrimPrefix(request.URL.Path, "/"))
 	if !found {
 		writer.WriteHeader(http.StatusNotFound)
 		return
@@ -361,11 +402,8 @@ func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 }
 
 func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEndpoint) {
-	t.Setenv("AWS_ACCESS_KEY_ID", "access-key-id")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret-access-key")
-
-	fake := &fakeS3{objects: map[string][]byte{}, parts: map[string]map[int][]byte{}}
-	read := &fakeReadEndpoint{key: key, objects: fake.objects}
+	fake := newFake(t)
+	read := &fakeReadEndpoint{key: key, s3: fake}
 
 	s3Server := httptest.NewServer(fake)
 	t.Cleanup(s3Server.Close)
@@ -398,7 +436,7 @@ func TestReadEndpoint(t *testing.T) {
 		t.Fatalf("got %v from get, want store.ErrNotFound", err)
 	}
 
-	fake.objects["/bucket/owner/name/key"] = []byte("hello world")
+	fake.put(t, "owner/name/key", []byte("hello world"))
 
 	size, err := s.Stat(ctx, "key")
 	if err != nil || size != 11 {
@@ -430,7 +468,7 @@ func TestReadEndpointFallsBack(t *testing.T) {
 	ctx := context.Background()
 	s, fake, read := newFakeReadEndpoint(t, "another-key")
 
-	fake.objects["/bucket/owner/name/key"] = []byte("hello world")
+	fake.put(t, "owner/name/key", []byte("hello world"))
 
 	size, err := s.Stat(ctx, "key")
 	if err != nil || size != 11 {

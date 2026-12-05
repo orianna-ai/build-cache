@@ -23,15 +23,16 @@ import (
 var (
 	runKey    string
 	runOutput string
+	runReset  bool
 )
 
 var runCmd = &cobra.Command{
 	Use:   "run --key KEY --output PATH -- COMMAND [ARG...]",
 	Short: "Restore a command's output from the cache, or run the command and save its output",
-	Long:  "Restore the file or directory at the output path from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its output under the key. A cache that can't be reached never fails the build: the command runs and its output just isn't saved. It exits with the command's status, or 0 if the output was restored.",
+	Long:  "Restore the file or directory at the output path from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its output under the key. An output that can't be restored, or any output with --reset, is replaced once the command succeeds. A cache that can't be reached never fails the build: the command runs and its output just isn't saved. It exits with the command's status, or 0 if the output was restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		err := runCached(cmd.Context(), httpAddress, runKey, runOutput, args, cmd.ErrOrStderr())
+		err := runCached(cmd.Context(), httpAddress, runKey, runOutput, runReset, args, cmd.ErrOrStderr())
 
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -47,6 +48,7 @@ func init() {
 
 	runCmd.Flags().StringVar(&runKey, "key", "", "key the output is saved under")
 	runCmd.Flags().StringVar(&runOutput, "output", "", "file or directory the command outputs")
+	runCmd.Flags().BoolVar(&runReset, "reset", false, "run the command and replace the output saved under the key")
 
 	cobra.CheckErr(runCmd.MarkFlagRequired("key"))
 	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
@@ -57,10 +59,15 @@ func runCached(
 	httpAddress string,
 	key string,
 	output string,
+	reset bool,
 	command []string,
 	stderr io.Writer,
 ) error {
-	restoreErr := restoreOutput(ctx, httpAddress, key, output)
+	restoreErr := store.ErrNotFound
+	if !reset {
+		restoreErr = restoreOutput(ctx, httpAddress, key, output)
+	}
+
 	if restoreErr == nil {
 		return nil
 	} else if !errors.Is(restoreErr, store.ErrNotFound) {
@@ -76,12 +83,38 @@ func runCached(
 		return err
 	}
 
-	if errors.Is(restoreErr, store.ErrNotFound) && outputExists(ctx, httpAddress, key) {
+	if !reset && errors.Is(restoreErr, store.ErrNotFound) && outputExists(ctx, httpAddress, key) {
 		return nil
+	}
+
+	if reset || !errors.Is(restoreErr, store.ErrNotFound) {
+		if err := deleteOutput(ctx, httpAddress, key); err != nil {
+			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
+		}
 	}
 
 	if err := saveOutput(ctx, httpAddress, key, output); err != nil {
 		fmt.Fprintf(stderr, "build-cache: failed to save %s: %v\n", key, err)
+	}
+
+	return nil
+}
+
+// deleteOutput deletes the output saved under `key`.
+func deleteOutput(ctx context.Context, httpAddress string, key string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, outputURL(httpAddress, key), nil)
+	if err != nil {
+		return err
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return fmt.Errorf("failed to delete %s: %s", key, response.Status)
 	}
 
 	return nil

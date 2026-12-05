@@ -315,6 +315,10 @@ func TestCASCorrupt(t *testing.T) {
 			}
 
 			corrupted := test.corrupt(stored)
+			if err := cas.Store.Delete(ctx, objectKey(id)); err != nil {
+				t.Fatal(err)
+			}
+
 			if err := cas.Store.Put(ctx, objectKey(id), bytes.NewReader(corrupted), int64(len(corrupted))); err != nil {
 				t.Fatal(err)
 			}

@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -90,11 +91,6 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
-
-	if isNotFound(err) {
-		return nil
-	}
-
 	return err
 }
 
@@ -114,7 +110,9 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
+	var noSuchKey *types.NoSuchKey
+	var notFound *types.NotFound
+	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
 		return nil, 0, store.ErrNotFound
 	} else if err != nil {
 		return nil, 0, err
@@ -123,11 +121,17 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(output.Body), aws.ToInt64(output.ContentLength), nil
 }
 
-// Put streams `body` to the bucket. A body of up to 16 MiB is sent in one `PutObject`, and a larger
-// one in parts, several at a time, as it's read, so its size needn't be known and it can be larger
-// than the 5 GiB a `PutObject` can take. Every request is sent from a buffer, so the SDK can retry
-// one that fails, such as one R2 rejects with a 429.
+// Put uploads `body` unless the bucket already has an object at `key`. R2 throttles concurrent
+// writes to one object, so a 429 counts as success if the object exists afterwards.
+//
+// A body of up to 16 MiB is sent in one `PutObject`, and a larger one in parts, several at a time,
+// as it's read, so its size needn't be known and it can be larger than the 5 GiB a `PutObject` can
+// take. Every request is sent from a buffer, so the SDK can retry one that fails.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	if s.exists(ctx, key) {
+		return nil
+	}
+
 	input := &transfermanager.UploadObjectInput{
 		Body:   body,
 		Bucket: aws.String(s.config.Bucket),
@@ -140,7 +144,22 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 
 	_, err := s.transfers.UploadObject(ctx, input)
 
+	var responseError *awshttp.ResponseError
+	if errors.As(err, &responseError) && responseError.HTTPStatusCode() == http.StatusTooManyRequests && s.exists(ctx, key) {
+		return nil
+	}
+
 	return err
+}
+
+// exists reports whether the bucket, not the read endpoint, has an object at `key`.
+func (s *Store) exists(ctx context.Context, key string) bool {
+	_, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
+		Bucket: aws.String(s.config.Bucket),
+		Key:    aws.String(s.key(key)),
+	})
+
+	return err == nil
 }
 
 // Stat returns the size of the object at `key`, or `store.ErrNotFound` if there's none.
@@ -161,7 +180,8 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
+	var notFound *types.NotFound
+	if errors.As(err, &notFound) {
 		return 0, store.ErrNotFound
 	} else if err != nil {
 		return 0, err
@@ -205,14 +225,4 @@ func (s *Store) read(ctx context.Context, method string, key string) (io.ReadClo
 
 func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
-}
-
-// isNotFound reports whether an S3 request failed because there's no object at its key. It goes by
-// the status code rather than the error type, because `GetObject` reports `NoSuchKey` but
-// `HeadObject` has no body to name an error with, and S3-compatible services don't always agree on
-// the names.
-func isNotFound(err error) bool {
-	var responseError *awshttp.ResponseError
-
-	return errors.As(err, &responseError) && responseError.HTTPStatusCode() == http.StatusNotFound
 }
