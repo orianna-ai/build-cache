@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 
 	"github.com/zeebo/blake3"
-	"go.uber.org/zap"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	"github.com/orianna-ai/build-cache/store"
@@ -53,7 +53,9 @@ func (i casId) String() string {
 // An object is stored exactly the way LLVM hashes it: the number of references, each reference's
 // hash, the size of the data, and then the data, with every number a little-endian `uint64`. Its
 // id is the BLAKE3 hash of what's stored, so every object is checked against its id as it's read
-// back, and a corrupt one is an error rather than a wrong compilation.
+// back, and a corrupt one is an error rather than a wrong compilation. Objects are immutable, so a
+// corrupt one would never be replaced, and it's deleted when it's found instead, so that the next
+// build to produce it stores it again.
 type casService struct {
 	casv1.UnimplementedCASDBServiceServer
 	*Cache
@@ -72,7 +74,7 @@ func (c *casService) Get(
 	if errors.Is(err, store.ErrNotFound) {
 		return &casv1.CASGetResponse{Outcome: casv1.CASGetResponse_OBJECT_NOT_FOUND}, nil
 	} else if err != nil {
-		c.Logger.Warn("failed to get object", zap.Stringer("id", id), zap.Error(err))
+		c.Logger.Warn("failed to get object", slog.String("id", id.String()), slog.Any("error", err))
 		return casGetError(err), nil
 	}
 
@@ -104,7 +106,7 @@ func (c *casService) Load(
 	if errors.Is(err, store.ErrNotFound) {
 		return &casv1.CASLoadResponse{Outcome: casv1.CASLoadResponse_OBJECT_NOT_FOUND}, nil
 	} else if err != nil {
-		c.Logger.Warn("failed to load object", zap.Stringer("id", id), zap.Error(err))
+		c.Logger.Warn("failed to load object", slog.String("id", id.String()), slog.Any("error", err))
 		return casLoadError(err), nil
 	}
 
@@ -131,7 +133,7 @@ func (c *casService) Put(
 
 	id, err := c.store(ctx, references, request.GetData().GetBlob())
 	if err != nil {
-		c.Logger.Warn("failed to put object", zap.Error(err))
+		c.Logger.Warn("failed to put object", slog.Any("error", err))
 		return casPutError(err), nil
 	}
 
@@ -146,7 +148,7 @@ func (c *casService) Save(
 ) (*casv1.CASSaveResponse, error) {
 	id, err := c.store(ctx, nil, request.GetData().GetBlob())
 	if err != nil {
-		c.Logger.Warn("failed to save object", zap.Error(err))
+		c.Logger.Warn("failed to save object", slog.Any("error", err))
 		return casSaveError(err), nil
 	}
 
@@ -168,30 +170,37 @@ func (c *casService) load(
 	}
 	defer body.Close()
 
+	if size < headerSize(0) {
+		err := fmt.Errorf("%s is corrupt: %d bytes", id, size)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
+	}
+
 	hasher := blake3.New()
 	reader := io.TeeReader(body, hasher)
 
 	var count uint64
 	if err := binary.Read(reader, binary.LittleEndian, &count); err != nil {
-		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+		return nil, nil, err
 	}
 
-	if count > uint64(size)/hashSize {
-		return nil, nil, fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
+	if count > uint64(size)/hashSize || headerSize(int(count)) > size {
+		err := fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	references := make([]casId, count)
 	if err := binary.Read(reader, binary.LittleEndian, references); err != nil {
-		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+		return nil, nil, err
 	}
 
 	var dataSize uint64
 	if err := binary.Read(reader, binary.LittleEndian, &dataSize); err != nil {
-		return nil, nil, fmt.Errorf("%s is corrupt: %w", id, err)
+		return nil, nil, err
 	}
 
 	if headerSize(len(references))+int64(dataSize) != size {
-		return nil, nil, fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
+		err := fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	blob, err := c.read(reader, int64(dataSize), writeToDisk)
@@ -204,7 +213,8 @@ func (c *casService) load(
 			os.Remove(path)
 		}
 
-		return nil, nil, fmt.Errorf("%s is corrupt: its contents don't match its id", id)
+		err := fmt.Errorf("%s is corrupt: its contents don't match its id", id)
+		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
 	}
 
 	return references, blob, nil
@@ -221,7 +231,13 @@ func (c *casService) read(reader io.Reader, size int64, writeToDisk bool) (*casv
 		return &casv1.CASBytes{Contents: &casv1.CASBytes_Data{Data: data}}, nil
 	}
 
-	file, err := os.CreateTemp(c.TempDir, "build-cache-*")
+	if c.TempDir != "" {
+		if err := os.MkdirAll(c.TempDir, 0o755); err != nil {
+			return nil, err
+		}
+	}
+
+	file, err := os.CreateTemp(c.TempDir, "object-*")
 	if err != nil {
 		return nil, err
 	}
@@ -241,13 +257,14 @@ func (c *casService) read(reader io.Reader, size int64, writeToDisk bool) (*casv
 
 // store writes an object with `references` and the data in `blob`, and returns its id. The data is
 // streamed from its file if Xcode sent a path rather than the bytes, which it's read twice for:
-// once to hash it, because the id is the key it's stored under, and once to store it.
+// once to hash it, because the id is the key it's stored under, and once to store it. The object is
+// passed to the store as a reader it can rewind, so a failed upload can be retried.
 func (c *casService) store(
 	ctx context.Context,
 	references []casId,
 	blob *casv1.CASBytes,
 ) (casId, error) {
-	var data io.ReadSeeker
+	var data io.ReaderAt
 	var dataSize int64
 
 	switch contents := blob.GetContents().(type) {
@@ -275,30 +292,46 @@ func (c *casService) store(
 	}
 
 	header := encodeHeader(references, dataSize)
+	object := io.NewSectionReader(objectReader{header, data}, 0, int64(len(header))+dataSize)
 
 	hasher := blake3.New()
 
-	if _, err := io.Copy(hasher, io.MultiReader(bytes.NewReader(header), data)); err != nil {
+	if _, err := io.Copy(hasher, object); err != nil {
 		return casId{}, err
 	}
 
-	if _, err := data.Seek(0, io.SeekStart); err != nil {
+	if _, err := object.Seek(0, io.SeekStart); err != nil {
 		return casId{}, err
 	}
 
 	id := casId(hasher.Sum(nil))
 
-	err := c.Store.Put(
-		ctx,
-		objectKey(id),
-		io.MultiReader(bytes.NewReader(header), io.LimitReader(data, dataSize)),
-		int64(len(header))+dataSize,
-	)
-	if err != nil {
+	if err := c.Store.Put(ctx, objectKey(id), object, object.Size()); err != nil {
 		return id, err
 	}
 
 	return id, nil
+}
+
+// objectReader reads an object as its header followed by its data.
+type objectReader struct {
+	header []byte
+	data   io.ReaderAt
+}
+
+func (r objectReader) ReadAt(p []byte, offset int64) (int, error) {
+	n := 0
+
+	if offset < int64(len(r.header)) {
+		n = copy(p, r.header[offset:])
+		if n == len(p) {
+			return n, nil
+		}
+	}
+
+	m, err := r.data.ReadAt(p[n:], offset+int64(n)-int64(len(r.header)))
+
+	return n + m, err
 }
 
 // encodeHeader encodes everything that's stored before an object's data.

@@ -3,15 +3,22 @@ package s3
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
+	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
+	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -19,15 +26,18 @@ import (
 
 // Store is a `store.Store` backed by an S3 bucket, or a bucket in a service that speaks S3's API.
 type Store struct {
-	// Bucket is the name of the bucket.
-	Bucket string
+	config     Config
+	readClient *http.Client
+	s3Client   *awss3.Client
+	transfers  *transfermanager.Client
+	mutex      sync.Mutex
+	uploads    map[string]*upload
+}
 
-	// Client is the client the bucket is reached through.
-	Client *awss3.Client
-
-	// Prefix is prepended to every key, so several repositories can share a bucket without sharing
-	// entries.
-	Prefix string
+// upload is a Put in progress, which other Puts of its key wait on rather than upload again.
+type upload struct {
+	done chan struct{}
+	err  error
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -51,17 +61,34 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		awsConfig.HTTPClient = &http.Client{Transport: otelhttp.NewTransport(httpClient.GetTransport())}
 	}
 
-	client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
+		options.APIOptions = append(options.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
+
 		if config.Endpoint != "" {
 			options.BaseEndpoint = aws.String(config.Endpoint)
 			options.UsePathStyle = true
 		}
 	})
 
+	config.ReadEndpoint = strings.TrimSuffix(config.ReadEndpoint, "/")
+
 	store := &Store{
-		Bucket: config.Bucket,
-		Client: client,
-		Prefix: config.Prefix,
+		config:   config,
+		s3Client: s3Client,
+		uploads:  map[string]*upload{},
+		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
+			options.GetObjectType = transfermanagertypes.GetObjectRanges
+			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		}),
+	}
+
+	if config.ReadEndpoint != "" {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DisableCompression = true
+		transport.MaxConnsPerHost = config.MaxConnections
+		transport.MaxIdleConnsPerHost = config.MaxConnections
+
+		store.readClient = &http.Client{Transport: otelhttp.NewTransport(transport)}
 	}
 
 	return store, nil
@@ -77,61 +104,134 @@ func newHTTPClient(maxConnections int) *awshttp.BuildableClient {
 
 // Delete deletes the object at `key`, if there is one.
 func (s *Store) Delete(ctx context.Context, key string) error {
-	_, err := s.Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
-		Bucket: aws.String(s.Bucket),
+	_, err := s.s3Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
+		Bucket: aws.String(s.config.Bucket),
+		Key:    aws.String(s.key(key)),
+	})
+	return err
+}
+
+// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads from the
+// read endpoint in one request, and if there's no read endpoint or it fails, from the S3 API, where
+// a large object is downloaded in byte ranges, several at a time, as it's read.
+func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	if s.config.ReadEndpoint != "" {
+		body, size, err := s.read(ctx, http.MethodGet, key)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return body, size, err
+		}
+	}
+
+	output, err := s.transfers.GetObject(ctx, &transfermanager.GetObjectInput{
+		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
+	var noSuchKey *types.NoSuchKey
+	var notFound *types.NotFound
+	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
+		return nil, 0, store.ErrNotFound
+	} else if err != nil {
+		return nil, 0, err
+	}
+
+	return io.NopCloser(output.Body), aws.ToInt64(output.ContentLength), nil
+}
+
+// Put uploads `body` unless the bucket already has an object at `key`. R2 throttles concurrent
+// writes to one object, so concurrent Puts of one key share one upload, and a 429 counts as success
+// if the object exists afterwards.
+//
+// A body of up to 16 MiB is sent in one `PutObject`, and a larger one in parts, several at a time,
+// as it's read, so its size needn't be known and it can be larger than the 5 GiB a `PutObject` can
+// take. Every request is sent from a buffer, so the SDK can retry one that fails.
+func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	s.mutex.Lock()
+	for s.uploads[key] != nil {
+		other := s.uploads[key]
+		s.mutex.Unlock()
+
+		select {
+		case <-other.done:
+			if other.err == nil {
+				return nil
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+
+		s.mutex.Lock()
+	}
+
+	current := &upload{done: make(chan struct{})}
+	s.uploads[key] = current
+	s.mutex.Unlock()
+
+	current.err = s.put(ctx, key, body, size)
+
+	s.mutex.Lock()
+	delete(s.uploads, key)
+	s.mutex.Unlock()
+	close(current.done)
+
+	return current.err
+}
+
+func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64) error {
+	if s.exists(ctx, key) {
+		return nil
+	}
+
+	input := &transfermanager.UploadObjectInput{
+		Body:   body,
+		Bucket: aws.String(s.config.Bucket),
+		Key:    aws.String(s.key(key)),
+	}
+
+	if size >= 0 {
+		input.ContentLength = aws.Int64(size)
+	}
+
+	_, err := s.transfers.UploadObject(ctx, input)
+
+	var responseError *awshttp.ResponseError
+	if errors.As(err, &responseError) && responseError.HTTPStatusCode() == http.StatusTooManyRequests && s.exists(ctx, key) {
 		return nil
 	}
 
 	return err
 }
 
-// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It's a single
-// `GetObject`, so a hit and a miss each cost one request.
-func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	output, err := s.Client.GetObject(ctx, &awss3.GetObjectInput{
-		Bucket: aws.String(s.Bucket),
+// exists reports whether the bucket, not the read endpoint, has an object at `key`.
+func (s *Store) exists(ctx context.Context, key string) bool {
+	_, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
+		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
-		return nil, 0, store.ErrNotFound
-	} else if err != nil {
-		return nil, 0, err
-	}
-
-	return output.Body, aws.ToInt64(output.ContentLength), nil
-}
-
-// Put streams `body` to the bucket. The SDK would otherwise read the whole body to sign its
-// SHA-256 before sending it, which a stream can't be rewound for, so the payload is sent unsigned.
-// TLS still protects it in transit.
-func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
-	_, err := s.Client.PutObject(
-		ctx,
-		&awss3.PutObjectInput{
-			Body:          body,
-			Bucket:        aws.String(s.Bucket),
-			ContentLength: aws.Int64(size),
-			Key:           aws.String(s.key(key)),
-		},
-		awss3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware),
-	)
-
-	return err
+	return err == nil
 }
 
 // Stat returns the size of the object at `key`, or `store.ErrNotFound` if there's none.
 func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
-	output, err := s.Client.HeadObject(ctx, &awss3.HeadObjectInput{
-		Bucket: aws.String(s.Bucket),
+	if s.config.ReadEndpoint != "" {
+		body, size, err := s.read(ctx, http.MethodHead, key)
+		if err == nil {
+			body.Close()
+		}
+
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return size, err
+		}
+	}
+
+	output, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
+		Bucket: aws.String(s.config.Bucket),
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
+	var notFound *types.NotFound
+	if errors.As(err, &notFound) {
 		return 0, store.ErrNotFound
 	} else if err != nil {
 		return 0, err
@@ -140,16 +240,39 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 	return aws.ToInt64(output.ContentLength), nil
 }
 
-func (s *Store) key(key string) string {
-	return path.Join(s.Prefix, key)
+// read requests the object at `key` from the read endpoint. A `404 Not Found` is
+// `store.ErrNotFound`, and any other failure is an error the caller falls back to the S3 API on.
+func (s *Store) read(ctx context.Context, method string, key string) (io.ReadCloser, int64, error) {
+	location := s.config.ReadEndpoint + (&url.URL{Path: "/" + s.key(key)}).EscapedPath()
+
+	request, err := http.NewRequestWithContext(ctx, method, location, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	for name, value := range s.config.ReadHeaders {
+		request.Header.Set(name, value)
+	}
+
+	response, err := s.readClient.Do(request)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	switch {
+	case response.StatusCode == http.StatusOK && response.ContentLength >= 0:
+		return response.Body, response.ContentLength, nil
+
+	case response.StatusCode == http.StatusNotFound:
+		response.Body.Close()
+		return nil, 0, store.ErrNotFound
+
+	default:
+		response.Body.Close()
+		return nil, 0, fmt.Errorf("%s %s: %s", method, location, response.Status)
+	}
 }
 
-// isNotFound reports whether an S3 request failed because there's no object at its key. It goes by
-// the status code rather than the error type, because `GetObject` reports `NoSuchKey` but
-// `HeadObject` has no body to name an error with, and S3-compatible services don't always agree on
-// the names.
-func isNotFound(err error) bool {
-	var responseError *awshttp.ResponseError
-
-	return errors.As(err, &responseError) && responseError.HTTPStatusCode() == http.StatusNotFound
+func (s *Store) key(key string) string {
+	return path.Join(s.config.Prefix, key)
 }

@@ -5,23 +5,25 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zeebo/blake3"
-	"go.uber.org/zap"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
+	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
 func newCAS(t *testing.T) *casService {
 	return &casService{
 		Cache: &Cache{
-			Logger:  zap.NewNop(),
+			Logger:  slog.New(slog.DiscardHandler),
 			Store:   memory.NewStore(memory.Config{}),
 			TempDir: t.TempDir(),
 		},
@@ -223,6 +225,32 @@ func TestCASRoundTrip(t *testing.T) {
 	}
 }
 
+// TestCASTempDir checks that an object Xcode asks for on disk is written to the temporary directory,
+// which is created if it doesn't exist, since it can be removed while the cache is serving.
+func TestCASTempDir(t *testing.T) {
+	ctx := context.Background()
+	cas := newCAS(t)
+	cas.TempDir = filepath.Join(cas.TempDir, "missing")
+
+	put, err := cas.Put(ctx, &casv1.CASPutRequest{Data: &casv1.CASObject{Blob: inline("hello")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := cas.Get(ctx, &casv1.CASGetRequest{CasId: put.GetCasId(), WriteToDisk: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if path := got.GetData().GetBlob().GetFilePath(); filepath.Dir(path) != cas.TempDir {
+		t.Fatalf("got %q, want a file in %q", path, cas.TempDir)
+	}
+
+	if data := contents(t, got.GetData().GetBlob()); data != "hello" {
+		t.Fatalf("got %q, want %q", data, "hello")
+	}
+}
+
 // TestCASMissing checks that an object that was never stored is a miss rather than an error.
 func TestCASMissing(t *testing.T) {
 	ctx := context.Background()
@@ -248,8 +276,8 @@ func TestCASMissing(t *testing.T) {
 	}
 }
 
-// TestCASCorrupt checks that an object whose stored bytes don't hash to its id is an error, and
-// that no file is left behind for it.
+// TestCASCorrupt checks that an object whose stored bytes don't hash to its id is an error, that
+// it's deleted, so it can be stored again, and that no file is left behind for it.
 func TestCASCorrupt(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -287,6 +315,10 @@ func TestCASCorrupt(t *testing.T) {
 			}
 
 			corrupted := test.corrupt(stored)
+			if err := cas.Store.Delete(ctx, objectKey(id)); err != nil {
+				t.Fatal(err)
+			}
+
 			if err := cas.Store.Put(ctx, objectKey(id), bytes.NewReader(corrupted), int64(len(corrupted))); err != nil {
 				t.Fatal(err)
 			}
@@ -302,6 +334,10 @@ func TestCASCorrupt(t *testing.T) {
 
 			if files, _ := os.ReadDir(cas.TempDir); len(files) != 0 {
 				t.Fatalf("got %d files left behind, want 0", len(files))
+			}
+
+			if _, err := cas.Store.Stat(ctx, objectKey(id)); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("got %v, want the corrupt object deleted", err)
 			}
 		})
 	}

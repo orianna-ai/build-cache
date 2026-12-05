@@ -21,7 +21,8 @@ type Store interface {
 	// it. It returns `ErrNotFound` if there's no entry.
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
 
-	// Put stores the `size` bytes read from `body` at `key`, replacing any entry already there.
+	// Put stores the `size` bytes read from `body` at `key`, unless there's already an entry there.
+	// To replace an entry, delete it first. A `size` of -1 means `body` is read to its end.
 	Put(ctx context.Context, key string, body io.Reader, size int64) error
 
 	// Stat returns the size in bytes of the entry at `key` without reading it. It returns

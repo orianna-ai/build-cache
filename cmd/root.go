@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -19,6 +21,13 @@ var llvmSocket = func() string {
 	return filepath.Join(home, ".build-cache", "llvm.sock")
 }()
 
+var llvmTempDir = func() string {
+	home, err := os.UserHomeDir()
+	cobra.CheckErr(err)
+
+	return filepath.Join(home, ".build-cache", "llvm")
+}()
+
 var version = "dev"
 
 var rootCmd = &cobra.Command{
@@ -30,13 +39,17 @@ var rootCmd = &cobra.Command{
 }
 
 // Execute runs the command line until it finishes or the process is interrupted, and exits with a
-// non-zero status if it fails.
+// non-zero status if it fails: the status of a process the command ran, if that's why it failed,
+// and otherwise 1.
 func Execute() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := rootCmd.ExecuteContext(ctx)
 	stop()
 
-	if err != nil {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		os.Exit(exitErr.ExitCode())
+	} else if err != nil {
 		os.Exit(1)
 	}
 }

@@ -3,11 +3,11 @@ package cache
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 
-	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/orianna-ai/build-cache/cache/http"
@@ -22,19 +22,14 @@ type Server struct {
 	httpListener net.Listener
 	llvmCache    *llvm.Cache
 	llvmListener net.Listener
-	logger       *zap.Logger
+	logger       *slog.Logger
 }
 
 // NewServer constructs a server for `store`, and listens on the HTTP address and LLVM socket in
 // `config` so that an address in use or a bad socket path fails before anything is served.
 func NewServer(config Config, store store.Store) (*Server, error) {
 	store = &measuredStore{store: store}
-
-	logger, err := zap.NewProduction()
-	if err != nil {
-		return nil, err
-	}
-
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	server := &Server{logger: logger}
 
 	if config.HTTPAddress != "" {
@@ -69,8 +64,9 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 
 		server.llvmListener = listener
 		server.llvmCache = &llvm.Cache{
-			Logger: logger,
-			Store:  store,
+			Logger:  logger,
+			Store:   store,
+			TempDir: config.LLVMTempDir,
 		}
 	}
 
@@ -82,7 +78,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	group, ctx := errgroup.WithContext(ctx)
 
 	if s.httpCache != nil {
-		s.logger.Info("serving http cache", zap.Stringer("address", s.httpListener.Addr()))
+		s.logger.Info("serving http cache", slog.String("address", s.httpListener.Addr().String()))
 
 		group.Go(func() error {
 			return s.httpCache.Serve(ctx, s.httpListener)
@@ -90,7 +86,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 
 	if s.llvmCache != nil {
-		s.logger.Info("serving llvm cache", zap.Stringer("address", s.llvmListener.Addr()))
+		s.logger.Info("serving llvm cache", slog.String("address", s.llvmListener.Addr().String()))
 
 		group.Go(func() error {
 			return s.llvmCache.Serve(ctx, s.llvmListener)

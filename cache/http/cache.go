@@ -4,27 +4,26 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path"
 	"strconv"
 	"strings"
 	"time"
-
-	"go.uber.org/zap"
 
 	"github.com/orianna-ai/build-cache/store"
 )
 
 // Cache is an HTTP cache: `GET` and `HEAD` read an entry, `PUT` writes one, and `DELETE` removes
 // one, with the request path as its key. That's the protocol of ccache's `http` remote storage,
-// Gradle's HTTP build cache and Bazel's HTTP remote cache, so one cache serves all of them. A miss
-// is a `404 Not Found`, which every client treats as a miss. A store error is a `502 Bad Gateway`,
-// which clients report and then build without the cache.
+// Gradle's HTTP build cache, Bazel's HTTP remote cache, Nx's self-hosted remote cache and
+// Turborepo's remote cache, so one cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
+// store error is a `502 Bad Gateway`, which clients report and then build without the cache,
+// except Nx, which fails the task.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
-	Logger *zap.Logger
+	Logger *slog.Logger
 
 	// Store is where the cache keeps its entries, each under `http/` and the request path.
 	Store store.Store
@@ -42,7 +41,7 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		defer cancel()
 
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			c.Logger.Warn("failed to shut down http cache", zap.Error(err))
+			c.Logger.Warn("failed to shut down http cache", slog.Any("error", err))
 		}
 	}()
 
@@ -54,8 +53,16 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
-// writes it, and `DELETE` removes it.
+// writes it, and `DELETE` removes it. A `GET` of `/turbo/v8/artifacts/status`, Turborepo's status
+// check under the path `setup turbo` points it at, reports remote caching as enabled, which
+// Turborepo otherwise warns is unavailable.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method == http.MethodGet && request.URL.Path == "/turbo/v8/artifacts/status" {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"status":"enabled"}`)
+		return
+	}
+
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
 	end := startRequest(request.Context(), strings.ToLower(request.Method))
@@ -101,9 +108,9 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	} else if err != nil {
 		c.Logger.Warn(
 			"failed to serve request",
-			zap.String("method", request.Method),
-			zap.String("key", key),
-			zap.Error(err),
+			slog.String("method", request.Method),
+			slog.String("key", key),
+			slog.Any("error", err),
 		)
 
 		http.Error(writer, err.Error(), http.StatusBadGateway)
@@ -123,36 +130,18 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 	writer.Header().Set("Content-Type", "application/octet-stream")
 
 	if _, err := io.Copy(writer, body); err != nil {
-		c.Logger.Warn("failed to send entry", zap.String("key", key), zap.Error(err))
+		c.Logger.Warn("failed to send entry", slog.String("key", key), slog.Any("error", err))
 	}
 
 	return nil
 }
 
-// put stores the request body at `key`. A store needs to know an entry's size up front, so a body
-// sent without a `Content-Length` is spooled to a temporary file first to find it.
+// put stores the request body at `key`, streaming it to the store as it arrives, even when it's
+// sent without a `Content-Length`. It reads the rest of the body if the store doesn't, as when the
+// entry already exists, so the client can finish sending it rather than lose the connection.
 func (c *Cache) put(request *http.Request, key string) error {
-	body := request.Body
-	size := request.ContentLength
+	err := c.Store.Put(request.Context(), key, request.Body, request.ContentLength)
+	_, _ = io.Copy(io.Discard, request.Body)
 
-	if size < 0 {
-		file, err := os.CreateTemp("", "build-cache-*")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(file.Name())
-		defer file.Close()
-
-		if size, err = io.Copy(file, request.Body); err != nil {
-			return err
-		}
-
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-
-		body = file
-	}
-
-	return c.Store.Put(request.Context(), key, body, size)
+	return err
 }

@@ -9,4 +9,9 @@ type Config struct {
 	// LLVMSocket is the path of the Unix socket to serve the LLVM cache on, for Xcode. A socket left
 	// behind at the path by a previous run is replaced. If it's empty, the LLVM cache isn't served.
 	LLVMSocket string
+
+	// LLVMTempDir is where the LLVM cache writes the objects Xcode asks for on disk. Xcode moves them
+	// into its own cache, so it must be on the same volume, or every move fails with "Cross-device
+	// link". If it's empty, it's `os.TempDir`.
+	LLVMTempDir string
 }

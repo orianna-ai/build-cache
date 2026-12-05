@@ -17,6 +17,7 @@ import (
 var serverConfig = cache.Config{
 	HTTPAddress: httpAddress,
 	LLVMSocket:  llvmSocket,
+	LLVMTempDir: llvmTempDir,
 }
 
 var meterProvider *sdkmetric.MeterProvider

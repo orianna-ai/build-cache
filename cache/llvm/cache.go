@@ -2,11 +2,15 @@ package llvm
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"net"
+	"os"
 
-	"go.uber.org/zap"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
 	keyvaluev1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/keyvalue/v1"
@@ -19,25 +23,49 @@ import (
 // it produced (`KeyValueDB`).
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
-	Logger *zap.Logger
+	Logger *slog.Logger
 
 	// Store is where the cache keeps its objects and values, under `llvm/cas/` and `llvm/kv/`.
 	Store store.Store
 
 	// TempDir is where objects are written when Xcode asks for them on disk rather than inline. Xcode
-	// moves the files it's given, so it must be on the same volume as Xcode's own cache. The default
-	// is `os.TempDir`.
+	// moves the files it's given, so it must be on the same volume as Xcode's own cache. It's created
+	// if it doesn't exist. The default is `os.TempDir`.
 	TempDir string
 }
 
 // Serve answers gRPC requests on `listener` until `ctx` is done, then waits for the requests in
 // flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on messages, which a
-// large object would exceed.
+// large object would exceed. A request whose handler panics fails, and is logged with its stack,
+// rather than crashing the server, which gRPC doesn't prevent. Requests that succeed are logged at
+// the debug level. `TempDir` is emptied first, of objects a client exited before moving.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
+	if c.TempDir != "" {
+		if err := os.RemoveAll(c.TempDir); err != nil {
+			return err
+		}
+	}
+
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(math.MaxInt32),
 		grpc.MaxSendMsgSize(math.MaxInt32),
-		grpc.UnaryInterceptor(measure),
+		grpc.ChainUnaryInterceptor(
+			measure,
+			logging.UnaryServerInterceptor(
+				logging.LoggerFunc(func(ctx context.Context, level logging.Level, msg string, fields ...any) {
+					c.Logger.Log(ctx, slog.Level(level), msg, fields...)
+				}),
+				logging.WithLevels(func(code codes.Code) logging.Level {
+					if code == codes.OK {
+						return logging.LevelDebug
+					}
+
+					return logging.DefaultServerCodeToLevel(code)
+				}),
+				logging.WithLogOnEvents(logging.FinishCall),
+			),
+			recovery.UnaryServerInterceptor(),
+		),
 	)
 
 	casv1.RegisterCASDBServiceServer(server, &casService{Cache: c})

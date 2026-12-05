@@ -1,21 +1,22 @@
 package http
 
 import (
+	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"go.uber.org/zap"
-
+	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestCache runs the requests a ccache or Gradle build makes, in order, against one cache.
+// TestCache runs the requests a ccache, Gradle or Turborepo build makes, in order, against one cache.
 func TestCache(t *testing.T) {
 	server := httptest.NewServer(&Cache{
-		Logger: zap.NewNop(),
+		Logger: slog.New(slog.DiscardHandler),
 		Store:  memory.NewStore(memory.Config{}),
 	})
 	defer server.Close()
@@ -39,6 +40,8 @@ func TestCache(t *testing.T) {
 		{name: "delete", method: http.MethodDelete, path: "/cache/ab/cdef", wantStatus: http.StatusOK},
 		{name: "deleted", method: http.MethodGet, path: "/cache/ab/cdef", wantStatus: http.StatusNotFound},
 		{name: "post", method: http.MethodPost, path: "/cache/ab/cdef", wantStatus: http.StatusMethodNotAllowed},
+		{name: "turborepo status", method: http.MethodGet, path: "/turbo/v8/artifacts/status", wantStatus: http.StatusOK, wantBody: `{"status":"enabled"}`},
+		{name: "other status", method: http.MethodGet, path: "/gradle/v8/artifacts/status", wantStatus: http.StatusNotFound},
 	}
 
 	for _, test := range tests {
@@ -67,5 +70,27 @@ func TestCache(t *testing.T) {
 				t.Fatalf("got body %q, want %q", body, test.wantBody)
 			}
 		})
+	}
+}
+
+// keepingStore is a store that already has every entry, so its Put doesn't read the body.
+type keepingStore struct {
+	store.Store
+}
+
+func (keepingStore) Put(context.Context, string, io.Reader, int64) error {
+	return nil
+}
+
+// TestPutReadsSkippedBody checks that a put the store skips still reads the whole request body.
+func TestPutReadsSkippedBody(t *testing.T) {
+	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: keepingStore{}}
+	body := strings.NewReader(strings.Repeat("x", 1<<20))
+
+	recorder := httptest.NewRecorder()
+	cache.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/cache/ab/cdef", body))
+
+	if recorder.Code != http.StatusOK || body.Len() != 0 {
+		t.Fatalf("got status %d with %d bytes unread, want 200 with the body read", recorder.Code, body.Len())
 	}
 }
