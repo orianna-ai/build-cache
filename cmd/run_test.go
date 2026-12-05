@@ -554,7 +554,7 @@ func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, e
 	}{io.LimitReader(body, 1), body}, size, nil
 }
 
-// TestRunCachedKeepsOutputItCantDownload checks that a failed download doesn't delete the output.
+// TestRunCachedKeepsOutputItCantDownload checks that a failed download and build don't delete the output.
 func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -571,11 +571,6 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 
 	cut := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: &cutStore{Store: saved}})
 	defer cut.Close()
-
-	err := restoreOutput(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", filepath.Join(dir, "restored"))
-	if err == nil || errors.Is(err, errCorruptOutput) {
-		t.Fatalf("got %v, want a failed download that isn't a corrupt output", err)
-	}
 
 	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", output, false, []string{"false"}, io.Discard); err == nil {
 		t.Fatal("got no error from a command that fails")

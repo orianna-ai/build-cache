@@ -60,8 +60,7 @@ Cache a command's output under a key, or restore it if it's already cached:
 build-cache run --key "$key" --output build/MyApp.app -- build_my_app
 ```
 
-An entry is written once and then kept, so to replace an output that's cached but wrong, run the
-command with `--reset`, which deletes it first.
+To replace an output that's cached but wrong, run the command with `--reset`.
 
 ## How it works
 

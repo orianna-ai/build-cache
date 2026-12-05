@@ -29,7 +29,7 @@ var (
 var runCmd = &cobra.Command{
 	Use:   "run --key KEY --output PATH -- COMMAND [ARG...]",
 	Short: "Restore a command's output from the cache, or run the command and save its output",
-	Long:  "Restore the file or directory at the output path from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its output under the key. An output saved under the key is kept rather than saved again, unless it can't be restored, or --reset deletes it before the command runs. A cache that can't be reached never fails the build: the command runs and its output just isn't saved. It exits with the command's status, or 0 if the output was restored.",
+	Long:  "Restore the file or directory at the output path from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its output under the key. An output that can't be restored, or any output with --reset, is replaced once the command succeeds. A cache that can't be reached never fails the build: the command runs and its output just isn't saved. It exits with the command's status, or 0 if the output was restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := runCached(cmd.Context(), httpAddress, runKey, runOutput, runReset, args, cmd.ErrOrStderr())
@@ -48,7 +48,7 @@ func init() {
 
 	runCmd.Flags().StringVar(&runKey, "key", "", "key the output is saved under")
 	runCmd.Flags().StringVar(&runOutput, "output", "", "file or directory the command outputs")
-	runCmd.Flags().BoolVar(&runReset, "reset", false, "delete the output saved under the key, then run the command and save its output")
+	runCmd.Flags().BoolVar(&runReset, "reset", false, "run the command and replace the output saved under the key")
 
 	cobra.CheckErr(runCmd.MarkFlagRequired("key"))
 	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
@@ -64,11 +64,7 @@ func runCached(
 	stderr io.Writer,
 ) error {
 	restoreErr := store.ErrNotFound
-	if reset {
-		if err := deleteOutput(ctx, httpAddress, key); err != nil {
-			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
-		}
-	} else {
+	if !reset {
 		restoreErr = restoreOutput(ctx, httpAddress, key, output)
 	}
 
@@ -76,12 +72,6 @@ func runCached(
 		return nil
 	} else if !errors.Is(restoreErr, store.ErrNotFound) {
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, restoreErr)
-	}
-
-	if errors.Is(restoreErr, errCorruptOutput) {
-		if err := deleteOutput(ctx, httpAddress, key); err != nil {
-			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
-		}
 	}
 
 	run := exec.CommandContext(ctx, command[0], command[1:]...)
@@ -95,6 +85,12 @@ func runCached(
 
 	if !reset && errors.Is(restoreErr, store.ErrNotFound) && outputExists(ctx, httpAddress, key) {
 		return nil
+	}
+
+	if reset || !errors.Is(restoreErr, store.ErrNotFound) {
+		if err := deleteOutput(ctx, httpAddress, key); err != nil {
+			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
+		}
 	}
 
 	if err := saveOutput(ctx, httpAddress, key, output); err != nil {
@@ -247,30 +243,7 @@ func packOutput(writer io.Writer, source string) error {
 	return zstdWriter.Close()
 }
 
-// errCorruptOutput means the saved output isn't a valid archive.
-var errCorruptOutput = errors.New("corrupt output")
-
-// downloadReader records the first error reading a response body.
-type downloadReader struct {
-	body io.Reader
-	err  error
-}
-
-func (d *downloadReader) Read(p []byte) (int, error) {
-	n, err := d.body.Read(p)
-	if err != nil && err != io.EOF && d.err == nil {
-		d.err = err
-	}
-
-	return n, err
-}
-
-// restoreOutput restores the output saved under `key` to `target`.
 func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
-	}
-
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
 		return err
@@ -288,22 +261,24 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
-	download := &downloadReader{body: response.Body}
+	zstdReader, err := zstd.NewReader(response.Body)
+	if err != nil {
+		return err
+	}
+	defer zstdReader.Close()
 
-	temporary, err := unpackDownload(download, filepath.Dir(target))
-	if temporary != "" {
-		defer os.RemoveAll(temporary)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
 	}
 
-	var pathErr *fs.PathError
-	var linkErr *os.LinkError
-
-	switch {
-	case err == nil:
-	case download.err != nil, errors.As(err, &pathErr), errors.As(err, &linkErr):
+	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
+	if err != nil {
 		return err
-	default:
-		return fmt.Errorf("%w: %w", errCorruptOutput, err)
+	}
+	defer os.RemoveAll(temporary)
+
+	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
+		return err
 	}
 
 	if err := os.RemoveAll(target); err != nil {
@@ -311,24 +286,6 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 	}
 
 	return os.Rename(temporary, target)
-}
-
-// unpackDownload unpacks a downloaded output into a temporary path in `dir` and returns the path.
-func unpackDownload(download io.Reader, dir string) (string, error) {
-	zstdReader, err := zstd.NewReader(download)
-	if err != nil {
-		return "", err
-	}
-	defer zstdReader.Close()
-
-	temporary, err := unpackOutput(tar.NewReader(zstdReader), dir)
-	if err != nil {
-		return temporary, err
-	}
-
-	_, err = io.Copy(io.Discard, zstdReader)
-
-	return temporary, err
 }
 
 func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
