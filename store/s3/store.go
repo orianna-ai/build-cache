@@ -123,20 +123,19 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(output.Body), aws.ToInt64(output.ContentLength), nil
 }
 
-// Create uploads `body` like `Put`, but on the condition that there's no object at `key`
-// (`If-None-Match: *`), so an object that's already there is kept and not written again. S3 rejects
-// the upload with a 412 if there is one, and with a 409 if another conditional upload of the key is
-// in progress. R2 rejects one with a 429 while other clients write the same object, which they do
-// at once for the same content, and the SDK's retries can run out. Either way the key may be
-// stored, so it's checked, and the upload succeeds if it is.
+// Create checks for an object at `key` (a `HEAD`, which R2 doesn't limit the way it limits writes
+// to one object) and uploads `body` unless it finds one. Clients that build the same thing upload
+// the same content-addressed object at the same moment, and R2 rejects all but one of them with a
+// 429, which can outlast the SDK's retries. The object is then checked again, and the upload
+// succeeds if another client stored it.
 func (s *Store) Create(ctx context.Context, key string, body io.Reader, size int64) error {
-	err := s.upload(ctx, key, body, size, aws.String("*"))
-
-	switch statusCode(err) {
-	case http.StatusPreconditionFailed:
+	if _, err := s.Stat(ctx, key); err == nil {
 		return nil
+	}
 
-	case http.StatusConflict, http.StatusTooManyRequests:
+	err := s.Put(ctx, key, body, size)
+
+	if statusCode(err) == http.StatusTooManyRequests {
 		if _, statErr := s.Stat(ctx, key); statErr == nil {
 			return nil
 		}
@@ -145,22 +144,15 @@ func (s *Store) Create(ctx context.Context, key string, body io.Reader, size int
 	return err
 }
 
-// Put streams `body` to the bucket, replacing any object at `key`.
+// Put streams `body` to the bucket, replacing any object at `key`. A body of up to 16 MiB is sent
+// in one `PutObject`, and a larger one in parts, several at a time, as it's read, so its size
+// needn't be known and it can be larger than the 5 GiB a `PutObject` can take. Every request is
+// sent from a buffer, so the SDK can retry one that fails, such as one R2 rejects with a 429.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
-	return s.upload(ctx, key, body, size, nil)
-}
-
-// upload streams `body` to the bucket. A body of up to 16 MiB is sent in one `PutObject`, and a
-// larger one in parts, several at a time, as it's read, so its size needn't be known and it can be
-// larger than the 5 GiB a `PutObject` can take. Every request is sent from a buffer, so the SDK can
-// retry one that fails, such as one R2 rejects with a 429. An upload in parts only checks
-// `ifNoneMatch` when it completes, after the parts are sent.
-func (s *Store) upload(ctx context.Context, key string, body io.Reader, size int64, ifNoneMatch *string) error {
 	input := &transfermanager.UploadObjectInput{
-		Body:        body,
-		Bucket:      aws.String(s.config.Bucket),
-		IfNoneMatch: ifNoneMatch,
-		Key:         aws.String(s.key(key)),
+		Body:   body,
+		Bucket: aws.String(s.config.Bucket),
+		Key:    aws.String(s.key(key)),
 	}
 
 	if size >= 0 {

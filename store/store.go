@@ -17,7 +17,7 @@ type Store interface {
 	// Create stores the `size` bytes read from `body` at `key`, unless there's already an entry
 	// there, which it keeps without error. It's for content-addressed keys, whose entry can only
 	// ever be the same bytes, so any entry already there is as good as the new one. A caller that
-	// can't trust an entry it reads must delete it, because `Create` never replaces it. A `size` of
+	// can't trust an entry it reads must delete it, because `Create` doesn't replace it. A `size` of
 	// -1 means the size isn't known up front, and `body` is read to its end.
 	Create(ctx context.Context, key string, body io.Reader, size int64) error
 
