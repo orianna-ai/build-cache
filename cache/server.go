@@ -28,7 +28,6 @@ type Server struct {
 // NewServer constructs a server for `store`, and listens on the HTTP address and LLVM socket in
 // `config` so that an address in use or a bad socket path fails before anything is served.
 func NewServer(config Config, store store.Store) (*Server, error) {
-	store = &measuredStore{store: store}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	server := &Server{logger: logger}
 

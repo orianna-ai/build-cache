@@ -19,7 +19,6 @@ import (
 	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -42,8 +41,14 @@ type upload struct {
 
 // NewStore constructs a store for the bucket in `config`.
 func NewStore(ctx context.Context, config Config) (*Store, error) {
+	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
+		transport.ForceAttemptHTTP2 = true
+		transport.MaxConnsPerHost = config.MaxConnections
+		transport.MaxIdleConnsPerHost = config.MaxConnections
+	})
+
 	options := []func(*awsconfig.LoadOptions) error{
-		awsconfig.WithHTTPClient(newHTTPClient(config.MaxConnections)),
+		awsconfig.WithHTTPClient(httpClient),
 		awsconfig.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
 		awsconfig.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
 	}
@@ -55,10 +60,6 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	awsConfig, err := awsconfig.LoadDefaultConfig(ctx, options...)
 	if err != nil {
 		return nil, err
-	}
-
-	if httpClient, ok := awsConfig.HTTPClient.(*awshttp.BuildableClient); ok {
-		awsConfig.HTTPClient = &http.Client{Transport: otelhttp.NewTransport(httpClient.GetTransport())}
 	}
 
 	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
@@ -88,18 +89,10 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		transport.MaxConnsPerHost = config.MaxConnections
 		transport.MaxIdleConnsPerHost = config.MaxConnections
 
-		store.readClient = &http.Client{Transport: otelhttp.NewTransport(transport)}
+		store.readClient = &http.Client{Transport: transport}
 	}
 
 	return store, nil
-}
-
-func newHTTPClient(maxConnections int) *awshttp.BuildableClient {
-	return awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
-		transport.ForceAttemptHTTP2 = true
-		transport.MaxConnsPerHost = maxConnections
-		transport.MaxIdleConnsPerHost = maxConnections
-	})
 }
 
 // Delete deletes the object at `key`, if there is one.

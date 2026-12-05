@@ -9,8 +9,9 @@ import (
 	"net/http"
 	"path"
 	"strconv"
-	"strings"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -32,7 +33,7 @@ type Cache struct {
 // Serve answers HTTP requests on `listener` until `ctx` is done, then waits up to 10 seconds for
 // the requests in flight to finish.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
-	server := &http.Server{Handler: c}
+	server := &http.Server{Handler: otelhttp.NewHandler(c, "build-cache")}
 
 	go func() {
 		<-ctx.Done()
@@ -65,8 +66,6 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
-	end := startRequest(request.Context(), strings.ToLower(request.Method))
-
 	var err error
 
 	switch request.Method {
@@ -88,19 +87,7 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	default:
 		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
-		end("error")
 		return
-	}
-
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		end("miss")
-	case err != nil:
-		end("error")
-	case request.Method == http.MethodGet || request.Method == http.MethodHead:
-		end("hit")
-	default:
-		end("ok")
 	}
 
 	if errors.Is(err, store.ErrNotFound) {

@@ -452,11 +452,25 @@ func TestGetDownloadsLargeObjectsInRanges(t *testing.T) {
 	}
 }
 
-// TestNewHTTPClientCapsConnectionsPerHost checks that the store's HTTP client bounds its
-// connections, which is what keeps a burst of requests from exhausting the process's threads on
-// macOS.
-func TestNewHTTPClientCapsConnectionsPerHost(t *testing.T) {
-	transport := newHTTPClient(7).GetTransport()
+// TestNewStoreCapsConnectionsPerHost checks that the store's client's transport bounds its connections,
+// which is what keeps a burst of requests from exhausting the process's threads on macOS.
+func TestNewStoreCapsConnectionsPerHost(t *testing.T) {
+	s, err := NewStore(context.Background(), Config{
+		Bucket:         "bucket",
+		Endpoint:       "https://example.com",
+		MaxConnections: 7,
+		Region:         "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	httpClient, ok := s.s3Client.Options().HTTPClient.(interface{ GetTransport() *http.Transport })
+	if !ok {
+		t.Fatalf("got http client %T, want one with a transport", s.s3Client.Options().HTTPClient)
+	}
+
+	transport := httpClient.GetTransport()
 
 	if transport.MaxConnsPerHost != 7 {
 		t.Fatalf("got %d connections per host, want 7", transport.MaxConnsPerHost)
