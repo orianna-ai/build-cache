@@ -19,6 +19,7 @@ import (
 	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -62,6 +63,10 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		return nil, err
 	}
 
+	if httpClient, ok := awsConfig.HTTPClient.(*awshttp.BuildableClient); ok {
+		awsConfig.HTTPClient = &http.Client{Transport: otelhttp.NewTransport(httpClient.GetTransport())}
+	}
+
 	s3Client := awss3.NewFromConfig(awsConfig, func(options *awss3.Options) {
 		options.APIOptions = append(options.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
 
@@ -89,7 +94,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 		transport.MaxConnsPerHost = config.MaxConnections
 		transport.MaxIdleConnsPerHost = config.MaxConnections
 
-		store.readClient = &http.Client{Transport: transport}
+		store.readClient = &http.Client{Transport: otelhttp.NewTransport(transport)}
 	}
 
 	return store, nil

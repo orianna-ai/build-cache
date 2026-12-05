@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/orianna-ai/build-cache/store"
 )
 
@@ -31,7 +33,7 @@ type Cache struct {
 // Serve answers HTTP requests on `listener` until `ctx` is done, then waits up to 10 seconds for
 // the requests in flight to finish.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
-	server := &http.Server{Handler: c}
+	server := &http.Server{Handler: otelhttp.NewHandler(c, "build-cache")}
 
 	go func() {
 		<-ctx.Done()
