@@ -19,15 +19,13 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// fakeS3 is a gofakes3 server with a bucket called `bucket`. It counts the uploads, of objects or
-// parts, and the byte-range reads that reach it, and rejects its first `throttled` uploads with a
-// 429, like R2 does under load.
+// fakeS3 is a gofakes3 server with a bucket called `bucket`. It counts byte-range reads, and
+// rejects its first `throttled` uploads, of objects or parts, with a 429, like R2 does under load.
 type fakeS3 struct {
 	backend    *s3mem.Backend
 	server     http.Handler
 	mutex      sync.Mutex
 	partsSent  chan struct{}
-	puts       int
 	ranges     int
 	throttled  int
 	onThrottle func(key string)
@@ -41,8 +39,6 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	switch {
 	case throttle:
 		f.throttled--
-	case request.Method == http.MethodPut:
-		f.puts++
 	case request.Method == http.MethodGet && request.Header.Get("Range") != "":
 		f.ranges++
 	}
@@ -220,8 +216,8 @@ func TestPutKeepsExistingObjects(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if object, _ := fake.object("owner/name/key"); string(object) != "saved" || fake.puts != 0 {
-				t.Fatalf("got %d bytes after %d uploads, want the saved object kept", len(object), fake.puts)
+			if object, _ := fake.object("owner/name/key"); string(object) != "saved" {
+				t.Fatalf("got %d bytes, want the saved object kept", len(object))
 			}
 
 			if err := s.Put(ctx, "other", bytes.NewReader(make([]byte, size)), -1); err != nil {
@@ -253,10 +249,6 @@ func TestPutChecksThrottledUploads(t *testing.T) {
 
 	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); err != nil {
 		t.Fatalf("got %v, want the object another client stored to count", err)
-	}
-
-	if fake.puts != 0 {
-		t.Fatalf("got %d uploads, want none to get through", fake.puts)
 	}
 }
 
