@@ -257,18 +257,33 @@ func (s *Store) read(ctx context.Context, method string, key string) (io.ReadClo
 		return nil, 0, err
 	}
 
+	body := drainingBody{response.Body}
+
 	switch {
 	case response.StatusCode == http.StatusOK && response.ContentLength >= 0:
-		return response.Body, response.ContentLength, nil
+		return body, response.ContentLength, nil
 
 	case response.StatusCode == http.StatusNotFound:
-		response.Body.Close()
+		body.Close()
 		return nil, 0, store.ErrNotFound
 
 	default:
-		response.Body.Close()
+		body.Close()
 		return nil, 0, fmt.Errorf("%s %s: %s", method, location, response.Status)
 	}
+}
+
+// drainingBody reads up to 1 MiB of what's left of a response before closing it. Closing an
+// HTTP/2 response early cancels its stream, and Cloudflare closes connections that cancel many,
+// failing every request on them.
+type drainingBody struct {
+	io.ReadCloser
+}
+
+func (b drainingBody) Close() error {
+	_, _ = io.CopyN(io.Discard, b.ReadCloser, 1<<20)
+
+	return b.ReadCloser.Close()
 }
 
 func (s *Store) key(key string) string {
