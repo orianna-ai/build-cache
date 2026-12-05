@@ -18,7 +18,8 @@ import (
 )
 
 // fakeS3 is just enough of S3's path-style API to store, read and delete objects, in one request
-// or in parts, and to read byte ranges of them, which it counts. It rejects its first `throttled` uploads, of objects or parts, with a 429,
+// or in parts, unless `If-None-Match: *` is sent and the object exists, and to read byte ranges of
+// them, which it counts. It rejects its first `throttled` uploads, of objects or parts, with a 429,
 // like R2 does under load.
 type fakeS3 struct {
 	mutex     sync.Mutex
@@ -37,8 +38,13 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	defer f.mutex.Unlock()
 
 	object, found := f.objects[request.URL.Path]
+	conditional := found && request.Header.Get("If-None-Match") == "*"
 
 	switch {
+	case request.Method == http.MethodPost && query.Has("uploadId") && conditional:
+		writer.WriteHeader(http.StatusPreconditionFailed)
+		_, _ = io.WriteString(writer, "<Error><Code>PreconditionFailed</Code></Error>")
+
 	case request.Method == http.MethodPost && query.Has("uploads"):
 		id := strconv.Itoa(len(f.parts))
 		f.parts[id] = map[int][]byte{}
@@ -60,6 +66,10 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		f.throttled--
 		writer.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(writer, "<Error><Code>ServiceUnavailable</Code></Error>")
+
+	case request.Method == http.MethodPut && !query.Has("uploadId") && conditional:
+		writer.WriteHeader(http.StatusPreconditionFailed)
+		_, _ = io.WriteString(writer, "<Error><Code>PreconditionFailed</Code></Error>")
 
 	case request.Method == http.MethodPut && query.Has("uploadId"):
 		number, _ := strconv.Atoi(query.Get("partNumber"))
@@ -208,6 +218,54 @@ func TestPutRetriesThrottledUploads(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, "hello world")
 			}
 		})
+	}
+}
+
+// TestCreateKeepsExistingObjects checks that creating a key that already has an object keeps it,
+// whether the body is sent in one request or in parts, and that a missing key is stored.
+func TestCreateKeepsExistingObjects(t *testing.T) {
+	sizes := map[string]int{"small": 5, "large": 20 << 20}
+
+	for name, size := range sizes {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, fake := newFakeS3(t)
+			fake.objects["/bucket/owner/name/key"] = []byte("saved")
+
+			if err := s.Create(ctx, "key", bytes.NewReader(make([]byte, size)), -1); err != nil {
+				t.Fatal(err)
+			}
+
+			if object := fake.objects["/bucket/owner/name/key"]; string(object) != "saved" {
+				t.Fatalf("got %d bytes, want the saved object kept", len(object))
+			}
+
+			if err := s.Create(ctx, "other", bytes.NewReader(make([]byte, size)), -1); err != nil {
+				t.Fatal(err)
+			}
+
+			if object := fake.objects["/bucket/owner/name/other"]; len(object) != size {
+				t.Fatalf("got %d bytes, want %d", len(object), size)
+			}
+		})
+	}
+}
+
+// TestCreateChecksThrottledUploads checks that an upload still throttled after the SDK's retries
+// succeeds if the object is there, as it is when other clients were writing it, and fails if not.
+func TestCreateChecksThrottledUploads(t *testing.T) {
+	ctx := context.Background()
+	s, fake := newFakeS3(t)
+	fake.throttled = 100
+
+	if err := s.Create(ctx, "key", strings.NewReader("hello"), 5); err == nil {
+		t.Fatal("got no error for a throttled upload of a missing object")
+	}
+
+	fake.objects["/bucket/owner/name/key"] = []byte("hello")
+
+	if err := s.Create(ctx, "key", strings.NewReader("hello"), 5); err != nil {
+		t.Fatalf("got %v, want the stored object to count", err)
 	}
 }
 
