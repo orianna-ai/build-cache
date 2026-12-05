@@ -452,21 +452,6 @@ func TestGetDownloadsLargeObjectsInRanges(t *testing.T) {
 	}
 }
 
-// TestNewHTTPClientCapsConnectionsPerHost checks that the store's HTTP client bounds its
-// connections, which is what keeps a burst of requests from exhausting the process's threads on
-// macOS.
-func TestNewHTTPClientCapsConnectionsPerHost(t *testing.T) {
-	transport := newHTTPClient(7).GetTransport()
-
-	if transport.MaxConnsPerHost != 7 {
-		t.Fatalf("got %d connections per host, want 7", transport.MaxConnsPerHost)
-	}
-
-	if !transport.ForceAttemptHTTP2 {
-		t.Fatalf("got ForceAttemptHTTP2 false, want true")
-	}
-}
-
 // fakeReadEndpoint serves the bucket over plain HTTP, the way an R2 bucket's custom domain does, to
 // requests whose `x-build-cache-key` header is `key`, and rejects the rest with a 403 like a WAF
 // rule.

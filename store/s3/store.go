@@ -42,8 +42,14 @@ type upload struct {
 
 // NewStore constructs a store for the bucket in `config`.
 func NewStore(ctx context.Context, config Config) (*Store, error) {
+	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
+		transport.ForceAttemptHTTP2 = true
+		transport.MaxConnsPerHost = config.MaxConnections
+		transport.MaxIdleConnsPerHost = config.MaxConnections
+	})
+
 	options := []func(*awsconfig.LoadOptions) error{
-		awsconfig.WithHTTPClient(newHTTPClient(config.MaxConnections)),
+		awsconfig.WithHTTPClient(httpClient),
 		awsconfig.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
 		awsconfig.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
 	}
@@ -92,17 +98,6 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	}
 
 	return store, nil
-}
-
-// newHTTPClient returns the client for the S3 API, which caps its connections to each host at
-// `maxConnections`. It's wrapped to record metrics once the AWS config has loaded, so the SDK can
-// still apply `AWS_CA_BUNDLE` to its transport.
-func newHTTPClient(maxConnections int) *awshttp.BuildableClient {
-	return awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
-		transport.ForceAttemptHTTP2 = true
-		transport.MaxConnsPerHost = maxConnections
-		transport.MaxIdleConnsPerHost = maxConnections
-	})
 }
 
 // Delete deletes the object at `key`, if there is one.
