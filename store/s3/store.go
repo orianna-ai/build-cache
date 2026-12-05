@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -18,7 +19,6 @@ import (
 	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"golang.org/x/sync/singleflight"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -29,7 +29,14 @@ type Store struct {
 	readClient *http.Client
 	s3Client   *awss3.Client
 	transfers  *transfermanager.Client
-	uploads    singleflight.Group
+	mutex      sync.Mutex
+	uploads    map[string]*upload
+}
+
+// upload is a Put in progress, which other Puts of its key wait on rather than upload again.
+type upload struct {
+	done chan struct{}
+	err  error
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -69,6 +76,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	store := &Store{
 		config:   config,
 		s3Client: s3Client,
+		uploads:  map[string]*upload{},
 		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
 			options.GetObjectType = transfermanagertypes.GetObjectRanges
 			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
@@ -131,11 +139,30 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 // as it's read, so its size needn't be known and it can be larger than the 5 GiB a `PutObject` can
 // take. Every request is sent from a buffer, so the SDK can retry one that fails.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
-	_, err, _ := s.uploads.Do(key, func() (any, error) {
-		return nil, s.put(ctx, key, body, size)
-	})
+	s.mutex.Lock()
+	if current, found := s.uploads[key]; found {
+		s.mutex.Unlock()
 
-	return err
+		select {
+		case <-current.done:
+			return current.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	current := &upload{done: make(chan struct{})}
+	s.uploads[key] = current
+	s.mutex.Unlock()
+
+	current.err = s.put(ctx, key, body, size)
+
+	s.mutex.Lock()
+	delete(s.uploads, key)
+	s.mutex.Unlock()
+	close(current.done)
+
+	return current.err
 }
 
 func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64) error {

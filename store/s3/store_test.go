@@ -285,6 +285,39 @@ func TestPutSharesConcurrentUploads(t *testing.T) {
 	}
 }
 
+// TestPutStopsWaitingWhenCanceled checks that a Put waiting on another Put's upload of its key
+// returns when its context is canceled, while the upload carries on.
+func TestPutStopsWaitingWhenCanceled(t *testing.T) {
+	s, fake := newFakeS3(t)
+
+	uploading := make(chan struct{})
+	release := make(chan struct{})
+	fake.onPut = func() {
+		close(uploading)
+		<-release
+	}
+
+	uploaded := make(chan error, 1)
+	go func() {
+		uploaded <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+	}()
+
+	<-uploading
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+
+	close(release)
+
+	if err := <-uploaded; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestPutUploadsLargeStreamsInParts checks that a large body of unknown size is uploaded in parts
 // while it's still being written, that a throttled part is retried, and that the parts make up the
 // object.
