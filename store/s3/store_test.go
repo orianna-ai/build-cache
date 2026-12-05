@@ -575,3 +575,18 @@ func TestReadEndpointFallsBack(t *testing.T) {
 		t.Fatalf("got %d requests to the read endpoint, want 2", read.requests)
 	}
 }
+
+// TestDrainingBodyReadsTheRestOnClose checks that closing a body read only partway reads the rest
+// first, so an HTTP/2 stream finishes rather than being cancelled.
+func TestDrainingBodyReadsTheRestOnClose(t *testing.T) {
+	remaining := strings.NewReader("the rest of the body")
+	body := drainingBody{io.NopCloser(remaining)}
+
+	if err := body.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if remaining.Len() != 0 {
+		t.Fatalf("got %d bytes unread, want 0", remaining.Len())
+	}
+}
