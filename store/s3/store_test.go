@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -29,6 +31,7 @@ type fakeS3 struct {
 	ranges     int
 	throttled  int
 	onThrottle func(key string)
+	onPut      func()
 }
 
 func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -55,6 +58,10 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		_, _ = io.WriteString(writer, "<Error><Code>ServiceUnavailable</Code></Error>")
 
 		return
+	}
+
+	if request.Method == http.MethodPut && f.onPut != nil {
+		f.onPut()
 	}
 
 	f.server.ServeHTTP(writer, request)
@@ -249,6 +256,32 @@ func TestPutChecksThrottledUploads(t *testing.T) {
 
 	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); err != nil {
 		t.Fatalf("got %v, want the object another client stored to count", err)
+	}
+}
+
+// TestPutSharesConcurrentUploads checks that concurrent Puts of one key upload it once.
+func TestPutSharesConcurrentUploads(t *testing.T) {
+	s, fake := newFakeS3(t)
+
+	var puts atomic.Int32
+	fake.onPut = func() {
+		puts.Add(1)
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	var group errgroup.Group
+	for range 10 {
+		group.Go(func() error {
+			return s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := puts.Load(); got != 1 {
+		t.Fatalf("got %d uploads, want 1", got)
 	}
 }
 
