@@ -306,7 +306,7 @@ func (c *casService) store(
 
 	id := casId(hasher.Sum(nil))
 
-	if err := c.Store.Create(ctx, objectKey(id), object, object.Size()); err != nil {
+	if err := c.Store.Put(ctx, objectKey(id), object, object.Size()); err != nil {
 		return id, err
 	}
 

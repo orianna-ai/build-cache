@@ -42,17 +42,17 @@ func TestNewStore(t *testing.T) {
 	}
 }
 
-// TestCreateKeepsExistingEntries checks that creating a key keeps an entry already there, stores a
-// missing one, and that putting a key replaces its entry.
-func TestCreateKeepsExistingEntries(t *testing.T) {
+// TestPutKeepsExistingEntries checks that putting a key keeps an entry already there and stores a
+// missing one.
+func TestPutKeepsExistingEntries(t *testing.T) {
 	ctx := context.Background()
 	s := NewStore(Config{Entries: map[string][]byte{"key": []byte("saved")}})
 
-	if err := s.Create(ctx, "key", strings.NewReader("new"), 3); err != nil {
+	if err := s.Put(ctx, "key", strings.NewReader("new"), 3); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.Create(ctx, "other", strings.NewReader("new"), 3); err != nil {
+	if err := s.Put(ctx, "other", strings.NewReader("new"), 3); err != nil {
 		t.Fatal(err)
 	}
 
@@ -60,13 +60,5 @@ func TestCreateKeepsExistingEntries(t *testing.T) {
 		if got := s.entries[key]; string(got) != want {
 			t.Fatalf("got %q at %q, want %q", got, key, want)
 		}
-	}
-
-	if err := s.Put(ctx, "key", strings.NewReader("new"), 3); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := s.entries["key"]; string(got) != "new" {
-		t.Fatalf("got %q, want the entry replaced", got)
 	}
 }

@@ -42,7 +42,7 @@ func TestRunCached(t *testing.T) {
 	build := []string{"sh", "-c", `echo built > "$0" && echo run >> "$1"`, output, runs}
 
 	for range 2 {
-		if err := runCached(ctx, address, "key", output, build, io.Discard); err != nil {
+		if err := runCached(ctx, address, "key", output, false, build, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 
@@ -51,7 +51,7 @@ func TestRunCached(t *testing.T) {
 		}
 	}
 
-	if err := runCached(ctx, address, "key", output, build, io.Discard); err != nil {
+	if err := runCached(ctx, address, "key", output, false, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,7 +67,7 @@ func TestRunCached(t *testing.T) {
 
 	var exitErr *exec.ExitError
 
-	err := runCached(ctx, address, "failed", filepath.Join(dir, "failed"), fail, io.Discard)
+	err := runCached(ctx, address, "failed", filepath.Join(dir, "failed"), false, fail, io.Discard)
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
 		t.Fatalf("got %v, want exit status 3", err)
 	}
@@ -77,7 +77,7 @@ func TestRunCached(t *testing.T) {
 	}
 
 	unreachable := filepath.Join(dir, "unreachable")
-	if err := runCached(ctx, "127.0.0.1:1", "key", unreachable, []string{"touch", unreachable}, io.Discard); err != nil {
+	if err := runCached(ctx, "127.0.0.1:1", "key", unreachable, false, []string{"touch", unreachable}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -263,7 +263,7 @@ func TestRunCachedKeepsOutputSavedWhileRunning(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "out")
 	build := []string{"sh", "-c", `echo built > "$0"`, output}
 
-	if err := runCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", output, build, io.Discard); err != nil {
+	if err := runCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", output, false, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -289,7 +289,7 @@ func TestRunCachedReplacesCorruptOutput(t *testing.T) {
 	output := filepath.Join(dir, "out")
 
 	build := []string{"sh", "-c", `echo built > "$0"`, output}
-	if err := runCached(ctx, address, "key", output, build, io.Discard); err != nil {
+	if err := runCached(ctx, address, "key", output, false, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -505,4 +505,35 @@ func assertTestFile(t *testing.T, file string, contents string, mode os.FileMode
 	}
 
 	assertTestModTime(t, file)
+}
+
+// TestRunCachedResets checks that --reset deletes the saved output, runs the command although an
+// output was saved, and saves its output in place of the old one.
+func TestRunCachedResets(t *testing.T) {
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: slog.New(slog.DiscardHandler),
+		Store:  memory.NewStore(memory.Config{}),
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+	output := filepath.Join(dir, "out")
+
+	for _, contents := range []string{"old", "new"} {
+		build := []string{"sh", "-c", `echo "$1" > "$0"`, output, contents}
+		if err := runCached(ctx, address, "key", output, true, build, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restored := filepath.Join(dir, "restored")
+	if err := restoreOutput(ctx, address, "key", restored); err != nil {
+		t.Fatal(err)
+	}
+
+	if data, _ := os.ReadFile(restored); string(data) != "new\n" {
+		t.Fatalf("got output %q, want %q", data, "new\n")
+	}
 }
