@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -29,6 +31,7 @@ type fakeS3 struct {
 	ranges     int
 	throttled  int
 	onThrottle func(key string)
+	onPut      func()
 }
 
 func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -55,6 +58,10 @@ func (f *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		_, _ = io.WriteString(writer, "<Error><Code>ServiceUnavailable</Code></Error>")
 
 		return
+	}
+
+	if request.Method == http.MethodPut && f.onPut != nil {
+		f.onPut()
 	}
 
 	f.server.ServeHTTP(writer, request)
@@ -249,6 +256,109 @@ func TestPutChecksThrottledUploads(t *testing.T) {
 
 	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); err != nil {
 		t.Fatalf("got %v, want the object another client stored to count", err)
+	}
+}
+
+// TestPutSharesConcurrentUploads checks that concurrent Puts of one key upload it once.
+func TestPutSharesConcurrentUploads(t *testing.T) {
+	s, fake := newFakeS3(t)
+
+	var puts atomic.Int32
+	fake.onPut = func() {
+		puts.Add(1)
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	var group errgroup.Group
+	for range 10 {
+		group.Go(func() error {
+			return s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := puts.Load(); got != 1 {
+		t.Fatalf("got %d uploads, want 1", got)
+	}
+}
+
+// TestPutStopsWaitingWhenCanceled checks that a Put waiting on another Put's upload of its key
+// returns when its context is canceled, while the upload carries on.
+func TestPutStopsWaitingWhenCanceled(t *testing.T) {
+	s, fake := newFakeS3(t)
+
+	uploading := make(chan struct{})
+	release := make(chan struct{})
+	fake.onPut = func() {
+		close(uploading)
+		<-release
+	}
+
+	uploaded := make(chan error, 1)
+	go func() {
+		uploaded <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+	}()
+
+	<-uploading
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+
+	close(release)
+
+	if err := <-uploaded; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPutRetriesFailedUploads checks that a Put waiting on another Put's upload of its key uploads
+// its own body if that upload fails.
+func TestPutRetriesFailedUploads(t *testing.T) {
+	s, fake := newFakeS3(t)
+
+	uploading := make(chan struct{})
+	fake.onPut = func() {
+		select {
+		case <-uploading:
+		default:
+			close(uploading)
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	canceled := make(chan error, 1)
+	go func() {
+		canceled <- s.Put(ctx, "key", strings.NewReader("first"), 5)
+	}()
+
+	<-uploading
+
+	waited := make(chan error, 1)
+	go func() {
+		waited <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+	}()
+
+	time.Sleep(10 * time.Millisecond)
+	cancel()
+
+	if err := <-canceled; err == nil {
+		t.Fatal("got no error from the canceled upload")
+	}
+
+	if err := <-waited; err != nil {
+		t.Fatalf("got %v, want the waiting Put to upload its own body", err)
+	}
+
+	if got, _ := fake.object("owner/name/key"); string(got) != "hello" {
+		t.Fatalf("got %q, want %q", got, "hello")
 	}
 }
 

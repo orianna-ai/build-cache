@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -28,6 +29,14 @@ type Store struct {
 	readClient *http.Client
 	s3Client   *awss3.Client
 	transfers  *transfermanager.Client
+	mutex      sync.Mutex
+	uploads    map[string]*upload
+}
+
+// upload is a Put in progress, which other Puts of its key wait on rather than upload again.
+type upload struct {
+	done chan struct{}
+	err  error
 }
 
 // NewStore constructs a store for the bucket in `config`.
@@ -67,6 +76,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	store := &Store{
 		config:   config,
 		s3Client: s3Client,
+		uploads:  map[string]*upload{},
 		transfers: transfermanager.New(s3Client, func(options *transfermanager.Options) {
 			options.GetObjectType = transfermanagertypes.GetObjectRanges
 			options.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
@@ -122,12 +132,45 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 }
 
 // Put uploads `body` unless the bucket already has an object at `key`. R2 throttles concurrent
-// writes to one object, so a 429 counts as success if the object exists afterwards.
+// writes to one object, so concurrent Puts of one key share one upload, and a 429 counts as success
+// if the object exists afterwards.
 //
 // A body of up to 16 MiB is sent in one `PutObject`, and a larger one in parts, several at a time,
 // as it's read, so its size needn't be known and it can be larger than the 5 GiB a `PutObject` can
 // take. Every request is sent from a buffer, so the SDK can retry one that fails.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	s.mutex.Lock()
+	for s.uploads[key] != nil {
+		other := s.uploads[key]
+		s.mutex.Unlock()
+
+		select {
+		case <-other.done:
+			if other.err == nil {
+				return nil
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+
+		s.mutex.Lock()
+	}
+
+	current := &upload{done: make(chan struct{})}
+	s.uploads[key] = current
+	s.mutex.Unlock()
+
+	current.err = s.put(ctx, key, body, size)
+
+	s.mutex.Lock()
+	delete(s.uploads, key)
+	s.mutex.Unlock()
+	close(current.done)
+
+	return current.err
+}
+
+func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64) error {
 	if s.exists(ctx, key) {
 		return nil
 	}
