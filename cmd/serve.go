@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -27,12 +28,11 @@ var serveCmd = &cobra.Command{
 	Short: "Serve a store to build tools",
 	Long:  "Serve a store to build tools, each in the protocol it speaks: an http cache on 127.0.0.1:12321, and an llvm cache on ~/.build-cache/llvm.sock. Choose a store with a subcommand, and configure it with that subcommand's flags. Metrics are exported as configured by the standard OTEL_* environment variables, such as OTEL_METRICS_EXPORTER=otlp, and aren't exported by default.",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		reader, err := autoexport.NewMetricReader(
-			cmd.Context(),
-			autoexport.WithFallbackMetricReader(func(context.Context) (sdkmetric.Reader, error) {
-				return sdkmetric.NewManualReader(), nil
-			}),
-		)
+		if os.Getenv("OTEL_METRICS_EXPORTER") == "" {
+			return nil
+		}
+
+		reader, err := autoexport.NewMetricReader(cmd.Context())
 		if err != nil {
 			return err
 		}
@@ -60,6 +60,10 @@ var serveCmd = &cobra.Command{
 		return nil
 	},
 	PersistentPostRunE: func(cmd *cobra.Command, args []string) error {
+		if meterProvider == nil {
+			return nil
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
