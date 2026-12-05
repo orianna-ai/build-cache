@@ -22,13 +22,13 @@ import (
 // objects too, and rejects its first `throttled` uploads, of objects or parts, with a 429,
 // like R2 does under load.
 type fakeS3 struct {
-	mutex     sync.Mutex
-	objects   map[string][]byte
-	parts     map[string]map[int][]byte
-	partsSent chan struct{}
-	puts      int
-	ranges    int
-	throttled int
+	mutex      sync.Mutex
+	objects    map[string][]byte
+	parts      map[string]map[int][]byte
+	partsSent  chan struct{}
+	puts       int
+	ranges     int
+	throttled  int
 	onThrottle func(path string)
 }
 
