@@ -537,3 +537,55 @@ func TestRunCachedResets(t *testing.T) {
 		t.Fatalf("got output %q, want %q", data, "new\n")
 	}
 }
+
+// cutStore serves every entry as its full size but cuts the body off after its first byte, like a
+// download that drops.
+type cutStore struct {
+	store.Store
+}
+
+func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	body, size, err := s.Store.Get(ctx, key)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(body, 1), body}, size, nil
+}
+
+// TestRunCachedKeepsOutputItCantDownload checks that an output whose download fails is kept for
+// other machines rather than deleted.
+func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	output := filepath.Join(dir, "out")
+	build := []string{"sh", "-c", `echo built > "$0"`, output}
+
+	saved := memory.NewStore(memory.Config{})
+	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
+	defer server.Close()
+
+	if err := runCached(ctx, strings.TrimPrefix(server.URL, "http://"), "key", output, false, build, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	cut := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: &cutStore{Store: saved}})
+	defer cut.Close()
+
+	err := restoreOutput(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", filepath.Join(dir, "restored"))
+	if err == nil || errors.Is(err, errCorruptOutput) {
+		t.Fatalf("got %v, want a failed download that isn't a corrupt output", err)
+	}
+
+	// The command fails, so nothing it builds could take the place of a deleted output.
+	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", output, false, []string{"false"}, io.Discard); err == nil {
+		t.Fatal("got no error from a command that fails")
+	}
+
+	if _, err := saved.Stat(ctx, "http/run/key"); err != nil {
+		t.Fatalf("got %v, want the output kept", err)
+	}
+}

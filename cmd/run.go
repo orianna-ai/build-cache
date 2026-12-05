@@ -75,10 +75,13 @@ func runCached(
 	if restoreErr == nil {
 		return nil
 	} else if !errors.Is(restoreErr, store.ErrNotFound) {
-		// The store keeps an entry rather than replacing it, so an output that can't be restored
-		// is deleted, for the output the command builds to be saved in its place.
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, restoreErr)
+	}
 
+	// The store keeps an entry rather than replacing it, so a saved output that isn't a valid
+	// archive is deleted, for the output the command builds to be saved in its place. One that
+	// couldn't be downloaded or written to disk is fine for other machines, so it's kept.
+	if errors.Is(restoreErr, errCorruptOutput) {
 		if err := deleteOutput(ctx, httpAddress, key); err != nil {
 			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
 		}
@@ -93,7 +96,7 @@ func runCached(
 		return err
 	}
 
-	if errors.Is(restoreErr, store.ErrNotFound) && outputExists(ctx, httpAddress, key) {
+	if !reset && errors.Is(restoreErr, store.ErrNotFound) && outputExists(ctx, httpAddress, key) {
 		return nil
 	}
 
@@ -247,7 +250,33 @@ func packOutput(writer io.Writer, source string) error {
 	return zstdWriter.Close()
 }
 
+// errCorruptOutput is returned by `restoreOutput` when the saved output isn't a valid archive, as
+// opposed to when it couldn't be downloaded or written to disk.
+var errCorruptOutput = errors.New("corrupt output")
+
+// downloadReader reads a response body and remembers the first error reading it, which is a
+// failed download rather than a corrupt output.
+type downloadReader struct {
+	body io.Reader
+	err  error
+}
+
+func (d *downloadReader) Read(p []byte) (int, error) {
+	n, err := d.body.Read(p)
+	if err != nil && err != io.EOF && d.err == nil {
+		d.err = err
+	}
+
+	return n, err
+}
+
+// restoreOutput restores the output saved under `key` to `target`. It returns `store.ErrNotFound`
+// if there's none, and an error wrapping `errCorruptOutput` if what's saved can't be unpacked.
 func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
 		return err
@@ -265,24 +294,22 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
-	zstdReader, err := zstd.NewReader(response.Body)
-	if err != nil {
-		return err
-	}
-	defer zstdReader.Close()
+	download := &downloadReader{body: response.Body}
 
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
+	temporary, err := unpackDownload(download, filepath.Dir(target))
+	if temporary != "" {
+		defer os.RemoveAll(temporary)
 	}
 
-	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(temporary)
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
 
-	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
+	switch {
+	case err == nil:
+	case download.err != nil, errors.As(err, &pathErr), errors.As(err, &linkErr):
 		return err
+	default:
+		return fmt.Errorf("%w: %w", errCorruptOutput, err)
 	}
 
 	if err := os.RemoveAll(target); err != nil {
@@ -290,6 +317,26 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 	}
 
 	return os.Rename(temporary, target)
+}
+
+// unpackDownload decompresses and unpacks a downloaded output into a temporary path in `dir`, and
+// reads the download to its end, so a corrupt end is found too. It returns the temporary path,
+// which is empty if nothing was unpacked.
+func unpackDownload(download io.Reader, dir string) (string, error) {
+	zstdReader, err := zstd.NewReader(download)
+	if err != nil {
+		return "", err
+	}
+	defer zstdReader.Close()
+
+	temporary, err := unpackOutput(tar.NewReader(zstdReader), dir)
+	if err != nil {
+		return temporary, err
+	}
+
+	_, err = io.Copy(io.Discard, zstdReader)
+
+	return temporary, err
 }
 
 func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
