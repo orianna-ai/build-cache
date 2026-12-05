@@ -78,9 +78,6 @@ func runCached(
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, restoreErr)
 	}
 
-	// The store keeps an entry rather than replacing it, so a saved output that isn't a valid
-	// archive is deleted, for the output the command builds to be saved in its place. One that
-	// couldn't be downloaded or written to disk is fine for other machines, so it's kept.
 	if errors.Is(restoreErr, errCorruptOutput) {
 		if err := deleteOutput(ctx, httpAddress, key); err != nil {
 			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
