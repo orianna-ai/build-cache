@@ -29,7 +29,6 @@ type fakeS3 struct {
 	puts      int
 	ranges    int
 	throttled int
-	// onThrottle is called with the path of each throttled upload.
 	onThrottle func(path string)
 }
 
