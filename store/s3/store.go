@@ -140,15 +140,20 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 // take. Every request is sent from a buffer, so the SDK can retry one that fails.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
 	s.mutex.Lock()
-	if current, found := s.uploads[key]; found {
+	for s.uploads[key] != nil {
+		other := s.uploads[key]
 		s.mutex.Unlock()
 
 		select {
-		case <-current.done:
-			return current.err
+		case <-other.done:
+			if other.err == nil {
+				return nil
+			}
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+
+		s.mutex.Lock()
 	}
 
 	current := &upload{done: make(chan struct{})}

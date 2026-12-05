@@ -318,6 +318,50 @@ func TestPutStopsWaitingWhenCanceled(t *testing.T) {
 	}
 }
 
+// TestPutRetriesFailedUploads checks that a Put waiting on another Put's upload of its key uploads
+// its own body if that upload fails.
+func TestPutRetriesFailedUploads(t *testing.T) {
+	s, fake := newFakeS3(t)
+
+	uploading := make(chan struct{})
+	fake.onPut = func() {
+		select {
+		case <-uploading:
+		default:
+			close(uploading)
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	canceled := make(chan error, 1)
+	go func() {
+		canceled <- s.Put(ctx, "key", strings.NewReader("first"), 5)
+	}()
+
+	<-uploading
+
+	waited := make(chan error, 1)
+	go func() {
+		waited <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+	}()
+
+	time.Sleep(10 * time.Millisecond)
+	cancel()
+
+	if err := <-canceled; err == nil {
+		t.Fatal("got no error from the canceled upload")
+	}
+
+	if err := <-waited; err != nil {
+		t.Fatalf("got %v, want the waiting Put to upload its own body", err)
+	}
+
+	if got, _ := fake.object("owner/name/key"); string(got) != "hello" {
+		t.Fatalf("got %q, want %q", got, "hello")
+	}
+}
+
 // TestPutUploadsLargeStreamsInParts checks that a large body of unknown size is uploaded in parts
 // while it's still being written, that a throttled part is retried, and that the parts make up the
 // object.
