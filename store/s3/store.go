@@ -91,7 +91,7 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
+	if statusCode(err) == http.StatusNotFound {
 		return nil
 	}
 
@@ -114,7 +114,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
+	if statusCode(err) == http.StatusNotFound {
 		return nil, 0, store.ErrNotFound
 	} else if err != nil {
 		return nil, 0, err
@@ -186,7 +186,7 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 		Key:    aws.String(s.key(key)),
 	})
 
-	if isNotFound(err) {
+	if statusCode(err) == http.StatusNotFound {
 		return 0, store.ErrNotFound
 	} else if err != nil {
 		return 0, err
@@ -232,16 +232,10 @@ func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
 }
 
-// isNotFound reports whether an S3 request failed because there's no object at its key. It goes by
-// the status code rather than the error type, because `GetObject` reports `NoSuchKey` but
-// `HeadObject` has no body to name an error with, and S3-compatible services don't always agree on
-// the names.
-func isNotFound(err error) bool {
-	return statusCode(err) == http.StatusNotFound
-}
-
 // statusCode returns the HTTP status of the response an S3 request failed with, or 0 if it didn't
-// fail with one.
+// fail with one. A missing object is told by its 404 rather than by the error type, because
+// `GetObject` reports `NoSuchKey` but `HeadObject` has no body to name an error with, and
+// S3-compatible services don't always agree on the names.
 func statusCode(err error) int {
 	var responseError *awshttp.ResponseError
 	if errors.As(err, &responseError) {
