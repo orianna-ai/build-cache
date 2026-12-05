@@ -507,8 +507,7 @@ func assertTestFile(t *testing.T, file string, contents string, mode os.FileMode
 	assertTestModTime(t, file)
 }
 
-// TestRunCachedResets checks that --reset deletes the saved output, runs the command although an
-// output was saved, and saves its output in place of the old one.
+// TestRunCachedResets checks that --reset replaces a saved output.
 func TestRunCachedResets(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
@@ -538,8 +537,7 @@ func TestRunCachedResets(t *testing.T) {
 	}
 }
 
-// cutStore serves every entry as its full size but cuts the body off after its first byte, like a
-// download that drops.
+// cutStore cuts every body off after its first byte.
 type cutStore struct {
 	store.Store
 }
@@ -556,8 +554,7 @@ func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, e
 	}{io.LimitReader(body, 1), body}, size, nil
 }
 
-// TestRunCachedKeepsOutputItCantDownload checks that an output whose download fails is kept for
-// other machines rather than deleted.
+// TestRunCachedKeepsOutputItCantDownload checks that a failed download doesn't delete the output.
 func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -580,7 +577,6 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 		t.Fatalf("got %v, want a failed download that isn't a corrupt output", err)
 	}
 
-	// The command fails, so nothing it builds could take the place of a deleted output.
 	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", output, false, []string{"false"}, io.Discard); err == nil {
 		t.Fatal("got no error from a command that fails")
 	}

@@ -123,12 +123,8 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(output.Body), aws.ToInt64(output.ContentLength), nil
 }
 
-// Put streams `body` to the bucket, unless there's already an object at `key`, which it checks
-// for first. Every client that builds the same thing puts the same key at the same moment, and R2
-// rejects all but one of their writes to an object with a 429, which can outlast the SDK's retries,
-// but it doesn't limit `HEAD`s that way. After a 429, the key is checked again, and the put succeeds
-// if another client stored it. Both checks go to the bucket rather than the read endpoint, whose
-// responses may be cached.
+// Put uploads `body` unless the bucket already has an object at `key`. R2 throttles concurrent
+// writes to one object, so a 429 counts as success if the object exists afterwards.
 //
 // A body of up to 16 MiB is sent in one `PutObject`, and a larger one in parts, several at a time,
 // as it's read, so its size needn't be known and it can be larger than the 5 GiB a `PutObject` can
@@ -157,8 +153,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	return err
 }
 
-// exists reports whether the bucket has an object at `key`. A failed check reports none, so the
-// caller uploads rather than skips.
+// exists reports whether the bucket, not the read endpoint, has an object at `key`.
 func (s *Store) exists(ctx context.Context, key string) bool {
 	_, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
 		Bucket: aws.String(s.config.Bucket),
@@ -232,10 +227,7 @@ func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
 }
 
-// statusCode returns the HTTP status of the response an S3 request failed with, or 0 if it didn't
-// fail with one. A missing object is told by its 404 rather than by the error type, because
-// `GetObject` reports `NoSuchKey` but `HeadObject` has no body to name an error with, and
-// S3-compatible services don't always agree on the names.
+// statusCode returns the HTTP status an S3 request failed with, or 0.
 func statusCode(err error) int {
 	var responseError *awshttp.ResponseError
 	if errors.As(err, &responseError) {

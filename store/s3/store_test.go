@@ -29,8 +29,7 @@ type fakeS3 struct {
 	puts      int
 	ranges    int
 	throttled int
-	// onThrottle, if set, is called with the path of every upload rejected with a 429, with the
-	// fake's lock held.
+	// onThrottle is called with the path of each throttled upload.
 	onThrottle func(path string)
 }
 
@@ -222,8 +221,7 @@ func TestPutRetriesThrottledUploads(t *testing.T) {
 	}
 }
 
-// TestPutKeepsExistingObjects checks that putting a key that already has an object keeps it
-// without uploading anything, and that a missing key is stored, whether in one request or in parts.
+// TestPutKeepsExistingObjects checks that Put skips keys that exist and stores ones that don't.
 func TestPutKeepsExistingObjects(t *testing.T) {
 	sizes := map[string]int{"small": 5, "large": 20 << 20}
 
@@ -252,8 +250,7 @@ func TestPutKeepsExistingObjects(t *testing.T) {
 	}
 }
 
-// TestPutChecksThrottledUploads checks that an upload still throttled after the SDK's retries
-// succeeds if another client stored the object meanwhile, and fails if no one did.
+// TestPutChecksThrottledUploads checks that a throttled Put succeeds only if the object exists.
 func TestPutChecksThrottledUploads(t *testing.T) {
 	ctx := context.Background()
 	s, fake := newFakeS3(t)

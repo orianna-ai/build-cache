@@ -42,8 +42,7 @@ func TestNewStore(t *testing.T) {
 	}
 }
 
-// TestPutKeepsExistingEntries checks that putting a key keeps an entry already there and stores a
-// missing one.
+// TestPutKeepsExistingEntries checks that Put skips keys that exist and stores ones that don't.
 func TestPutKeepsExistingEntries(t *testing.T) {
 	ctx := context.Background()
 	s := NewStore(Config{Entries: map[string][]byte{"key": []byte("saved")}})

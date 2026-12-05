@@ -104,7 +104,7 @@ func runCached(
 	return nil
 }
 
-// deleteOutput deletes the output saved under `key`, if there is one.
+// deleteOutput deletes the output saved under `key`.
 func deleteOutput(ctx context.Context, httpAddress string, key string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -247,12 +247,10 @@ func packOutput(writer io.Writer, source string) error {
 	return zstdWriter.Close()
 }
 
-// errCorruptOutput is returned by `restoreOutput` when the saved output isn't a valid archive, as
-// opposed to when it couldn't be downloaded or written to disk.
+// errCorruptOutput means the saved output isn't a valid archive.
 var errCorruptOutput = errors.New("corrupt output")
 
-// downloadReader reads a response body and remembers the first error reading it, which is a
-// failed download rather than a corrupt output.
+// downloadReader records the first error reading a response body.
 type downloadReader struct {
 	body io.Reader
 	err  error
@@ -267,8 +265,7 @@ func (d *downloadReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// restoreOutput restores the output saved under `key` to `target`. It returns `store.ErrNotFound`
-// if there's none, and an error wrapping `errCorruptOutput` if what's saved can't be unpacked.
+// restoreOutput restores the output saved under `key` to `target`.
 func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
@@ -316,9 +313,7 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 	return os.Rename(temporary, target)
 }
 
-// unpackDownload decompresses and unpacks a downloaded output into a temporary path in `dir`, and
-// reads the download to its end, so a corrupt end is found too. It returns the temporary path,
-// which is empty if nothing was unpacked.
+// unpackDownload unpacks a downloaded output into a temporary path in `dir` and returns the path.
 func unpackDownload(download io.Reader, dir string) (string, error) {
 	zstdReader, err := zstd.NewReader(download)
 	if err != nil {
