@@ -273,15 +273,16 @@ func (s *Store) read(ctx context.Context, method string, key string) (io.ReadClo
 	}
 }
 
-// drainingBody reads up to 1 MiB of what's left of a response before closing it. Closing an
-// HTTP/2 response early cancels its stream, and Cloudflare closes connections that cancel many,
-// failing every request on them.
+// drainingBody reads up to 256 KiB of what's left of a response before closing it, as Go's HTTP
+// server does with a request body its handler didn't read. Closing an HTTP/2 response early
+// cancels its stream, and Cloudflare closes connections that cancel many, failing every request on
+// them.
 type drainingBody struct {
 	io.ReadCloser
 }
 
 func (b drainingBody) Close() error {
-	_, _ = io.CopyN(io.Discard, b.ReadCloser, 1<<20)
+	_, _ = io.CopyN(io.Discard, b.ReadCloser, 256<<10)
 
 	return b.ReadCloser.Close()
 }
