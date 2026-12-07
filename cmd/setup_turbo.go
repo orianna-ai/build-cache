@@ -24,8 +24,9 @@ func init() {
 }
 
 func setupTurbo(httpAddress string) (string, error) {
-	return fmt.Sprintf(`[ -n "${TURBO_API:-}" ] || export TURBO_API='http://%s/turbo'
+	return fmt.Sprintf(`
+[ -n "${TURBO_API:-}" ] || export TURBO_API='http://%s/turbo'
 [ -n "${TURBO_TEAM:-}" ] || export TURBO_TEAM='build-cache'
 [ -n "${TURBO_TOKEN:-}" ] || export TURBO_TOKEN='build-cache'
-`, httpAddress), nil
+`[1:], httpAddress), nil
 }

@@ -68,6 +68,7 @@ module.exports = (async () => {
 	}
 
 	// The path holds the home directory, so it's quoted for the shell.
-	return fmt.Sprintf(`[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG='%s'
-`, strings.ReplaceAll(path, "'", `'\''`)), nil
+	return fmt.Sprintf(`
+[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG='%s'
+`[1:], strings.ReplaceAll(path, "'", `'\''`)), nil
 }
