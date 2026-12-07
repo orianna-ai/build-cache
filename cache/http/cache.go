@@ -91,19 +91,16 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 
-	if errors.Is(err, store.ErrNotFound) {
-		http.Error(writer, "not found", http.StatusNotFound)
+	if err == nil {
 		return
-	} else if err == nil {
-		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		c.Logger.Warn(
+			"failed to serve request",
+			slog.String("method", request.Method),
+			slog.String("key", key),
+			slog.Any("error", err),
+		)
 	}
-
-	c.Logger.Warn(
-		"failed to serve request",
-		slog.String("method", request.Method),
-		slog.String("key", key),
-		slog.Any("error", err),
-	)
 
 	switch request.Method {
 	case http.MethodGet, http.MethodHead:
