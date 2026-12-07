@@ -23,9 +23,6 @@ func init() {
 	setupCmd.AddCommand(setupNxCmd)
 }
 
-// setupNx returns shell code that points Nx at the HTTP cache and turns Nx Cloud off. Nx asks Nx
-// Cloud for its remote cache whenever the workspace is connected to it, as by an `nxCloudId` in
-// `nx.json`, and only reads `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` when it isn't.
 func setupNx(httpAddress string) (string, error) {
 	return fmt.Sprintf(`
 [ -n "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-}" ] || export NX_SELF_HOSTED_REMOTE_CACHE_SERVER='http://%s/nx'
