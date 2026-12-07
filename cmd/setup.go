@@ -1,11 +1,6 @@
 package cmd
 
-import (
-	"fmt"
-	"strings"
-
-	"github.com/spf13/cobra"
-)
+import "github.com/spf13/cobra"
 
 var setupCmd = &cobra.Command{
 	Use:   "setup",
@@ -15,8 +10,4 @@ var setupCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(setupCmd)
-}
-
-func exportVariable(name string, value string) string {
-	return fmt.Sprintf("[ -n \"${%s:-}\" ] || export %s='%s'\n", name, name, strings.ReplaceAll(value, "'", `'\''`))
 }

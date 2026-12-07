@@ -66,5 +66,7 @@ module.exports = (async () => {
 		return "", err
 	}
 
-	return exportVariable("EXPO_OVERRIDE_METRO_CONFIG", path), nil
+	return `
+[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG="$HOME/.build-cache/metro.config.js"
+`, nil
 }

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -25,11 +24,9 @@ func init() {
 }
 
 func setupTurbo(httpAddress string) (string, error) {
-	var script strings.Builder
-
-	script.WriteString(exportVariable("TURBO_API", fmt.Sprintf("http://%s/turbo", httpAddress)))
-	script.WriteString(exportVariable("TURBO_TEAM", "build-cache"))
-	script.WriteString(exportVariable("TURBO_TOKEN", "build-cache"))
-
-	return script.String(), nil
+	return fmt.Sprintf(`
+[ -n "${TURBO_API:-}" ] || export TURBO_API='http://%s/turbo'
+[ -n "${TURBO_TEAM:-}" ] || export TURBO_TEAM='build-cache'
+[ -n "${TURBO_TOKEN:-}" ] || export TURBO_TOKEN='build-cache'
+`, httpAddress), nil
 }
