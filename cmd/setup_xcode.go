@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/spf13/cobra"
 )
 
@@ -57,9 +58,9 @@ COMPILATION_CACHE_REMOTE_SERVICE_PATH = %s
 		return "", includeXcconfig(existing, path)
 	}
 
-	return `
-[ -n "${XCODE_XCCONFIG_FILE:-}" ] || export XCODE_XCCONFIG_FILE="$HOME/.build-cache/xcode.xcconfig"
-`, nil
+	return fmt.Sprintf(`
+[ -n "${XCODE_XCCONFIG_FILE:-}" ] || export XCODE_XCCONFIG_FILE=%s
+`, shellescape.Quote(path)), nil
 }
 
 func includeXcconfig(xcconfig string, path string) error {

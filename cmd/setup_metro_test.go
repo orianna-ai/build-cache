@@ -29,12 +29,12 @@ func TestSetupMetro(t *testing.T) {
 		env  []string
 		want string
 	}{
-		{name: "unset", want: path},
+		{name: "unset", env: []string{}, want: path},
 		{name: "already set", env: []string{"EXPO_OVERRIDE_METRO_CONFIG=/custom.js"}, want: "/custom.js"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			command := exec.Command("/bin/sh", "-c", shell)
-			command.Env = append(test.env, "HOME="+home)
+			command.Env = test.env
 
 			output, err := command.Output()
 			if err != nil {
