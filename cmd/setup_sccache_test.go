@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,12 +21,12 @@ func TestSetupSccache(t *testing.T) {
 
 	path := filepath.Join(home, ".build-cache", "sccache.toml")
 
-	wantScript := fmt.Sprintf(`
-[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF='%s'
+	wantScript := `
+[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF="$HOME/.build-cache/sccache.toml"
 if command -v sccache >/dev/null 2>&1; then
 	[ -n "${RUSTC_WRAPPER:-}" ] || export RUSTC_WRAPPER=sccache
 fi
-`[1:], path)
+`[1:]
 
 	if script != wantScript {
 		t.Fatalf("got %q, want %q", script, wantScript)
@@ -52,7 +51,8 @@ disable_create_dir = true
 // `PATH`, that one that's already set is left as it is, and that a shell that exits on the first
 // failure runs the code either way.
 func TestSetupSccacheWrapper(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 
 	script, err := setupSccache("127.0.0.1:12321")
 	if err != nil {
@@ -78,7 +78,7 @@ func TestSetupSccacheWrapper(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			command := exec.Command("/bin/sh", "-c", script)
-			command.Env = test.env
+			command.Env = append(test.env, "HOME="+home)
 
 			output, err := command.Output()
 			if err != nil {
