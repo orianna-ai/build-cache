@@ -42,11 +42,8 @@ class BuildCacheStore extends HttpStore {
   async get(key) {
     try {
       return await super.get(key);
-    } catch (error) {
-      if (error instanceof HttpStore.HttpError || error instanceof HttpStore.NetworkError) {
-        return null;
-      }
-      throw error;
+    } catch {
+      return null;
     }
   }
 }
