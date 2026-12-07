@@ -93,7 +93,9 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 	if err == nil {
 		return
-	} else if !errors.Is(err, store.ErrNotFound) {
+	}
+
+	if !errors.Is(err, store.ErrNotFound) {
 		c.Logger.Warn(
 			"failed to serve request",
 			slog.String("method", request.Method),
