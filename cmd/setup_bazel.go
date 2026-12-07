@@ -31,8 +31,8 @@ func init() {
 }
 
 var (
-	systemBazelrc  = "/etc/bazel.bazelrc"
-	buildCacheLine = regexp.MustCompile(`^(common --remote_cache=http://\S+/bazel|try-import \S+/\.build-cache/bazelrc)$`)
+	systemBazelrc = "/etc/bazel.bazelrc"
+	bazelrcLine   = regexp.MustCompile(`^(common --remote_cache=http://\S+/bazel|try-import \S+/\.build-cache/bazelrc)$`)
 )
 
 func setupBazel(httpAddress string) (string, error) {
@@ -71,7 +71,7 @@ func writeBazelrc(bazelrc string, line string) error {
 		lines = strings.Split(strings.TrimSuffix(string(contents), "\n"), "\n")
 	}
 
-	lines = slices.DeleteFunc(lines, buildCacheLine.MatchString)
+	lines = slices.DeleteFunc(lines, bazelrcLine.MatchString)
 	if line != "" {
 		lines = append(lines, line)
 	}
