@@ -31,6 +31,7 @@ func TestSetupMetro(t *testing.T) {
 
 	for _, want := range []string{
 		`await loadConfig({ cwd: projectRoot })`,
+		"} catch {\n      return null;\n    }",
 		`new BuildCacheStore({ endpoint: "http://127.0.0.1:12321/metro" })`,
 	} {
 		if !strings.Contains(string(got), want) {
