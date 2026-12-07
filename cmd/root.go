@@ -35,8 +35,8 @@ var version = "dev"
 
 var rootCmd = &cobra.Command{
 	Use:          "build-cache",
-	Short:        "A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro, Nx and Turborepo",
-	Long:         "A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro, Nx and Turborepo. Serve a store to build tools with serve, and point build tools at it with setup.",
+	Short:        "A remote build cache for Xcode, ccache, Gradle and Bazel",
+	Long:         "A remote build cache for Xcode, ccache, Gradle and Bazel. Serve a store to build tools with serve, and point build tools at it with setup.",
 	SilenceUsage: true,
 	Version:      version,
 }
