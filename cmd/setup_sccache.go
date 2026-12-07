@@ -48,9 +48,10 @@ disable_create_dir = true
 	}
 
 	// The path holds the home directory, so it's quoted for the shell.
-	return fmt.Sprintf(`[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF='%s'
+	return fmt.Sprintf(`
+[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF='%s'
 if command -v sccache >/dev/null 2>&1; then
 	[ -n "${RUSTC_WRAPPER:-}" ] || export RUSTC_WRAPPER=sccache
 fi
-`, strings.ReplaceAll(path, "'", `'\''`)), nil
+`[1:], strings.ReplaceAll(path, "'", `'\''`)), nil
 }
