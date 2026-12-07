@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -46,8 +47,10 @@ disable_create_dir = true
 		return "", err
 	}
 
-	return exportVariable("SCCACHE_CONF", path) + `if command -v sccache >/dev/null 2>&1; then
+	// The path holds the home directory, so it's quoted for the shell.
+	return fmt.Sprintf(`[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF='%s'
+if command -v sccache >/dev/null 2>&1; then
 	[ -n "${RUSTC_WRAPPER:-}" ] || export RUSTC_WRAPPER=sccache
 fi
-`, nil
+`, strings.ReplaceAll(path, "'", `'\''`)), nil
 }
