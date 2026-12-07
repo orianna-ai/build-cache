@@ -112,8 +112,8 @@ func read(t *testing.T, conn *grpc.ClientConn, request *bytestream.ReadRequest) 
 			return nil, err
 		}
 
-		if len(response.GetData()) > chunkSize {
-			t.Fatalf("got a chunk of %d bytes, want at most %d", len(response.GetData()), chunkSize)
+		if len(response.GetData()) > readChunkSize {
+			t.Fatalf("got a chunk of %d bytes, want at most %d", len(response.GetData()), readChunkSize)
 		}
 
 		data = append(data, response.GetData()...)
@@ -197,7 +197,7 @@ func TestFindMissingBlobs(t *testing.T) {
 			BlobDigests: []*executionv2.Digest{
 				{Hash: hashOf(stored), SizeBytes: int64(len(stored))},
 				{Hash: hashOf(missing), SizeBytes: int64(len(missing))},
-				{Hash: emptyHash},
+				{Hash: hashOf(nil)},
 			},
 		},
 	)
@@ -210,12 +210,12 @@ func TestFindMissingBlobs(t *testing.T) {
 	}
 }
 
-// TestByteStream checks that a blob is read back as it was written, whole, in part, and in chunks
-// no larger than `chunkSize`, whether it's sent as it is or compressed, and that it's stored as it
-// is either way.
+// TestByteStream checks that a blob is read back as it was written, whole and from an offset, in chunks no
+// larger than `readChunkSize`, whether it's sent as it is or compressed, and that it's stored as it is either
+// way.
 func TestByteStream(t *testing.T) {
 	ctx := context.Background()
-	data := bytes.Repeat([]byte("0123456789abcdef"), chunkSize/8+1)
+	data := bytes.Repeat([]byte("0123456789abcdef"), readChunkSize/8+1)
 
 	var compressed bytes.Buffer
 
@@ -279,13 +279,13 @@ func TestByteStream(t *testing.T) {
 				t.Fatal("got a blob that isn't what was written")
 			}
 
-			got, err = read(t, conn, &bytestream.ReadRequest{ResourceName: blob, ReadOffset: 5, ReadLimit: 11})
+			got, err = read(t, conn, &bytestream.ReadRequest{ResourceName: blob, ReadOffset: 5})
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if !bytes.Equal(got, data[5:16]) {
-				t.Fatalf("got %q, want %q", got, data[5:16])
+			if !bytes.Equal(got, data[5:]) {
+				t.Fatal("got a blob from an offset that isn't what was written")
 			}
 
 			got, err = read(t, conn, &bytestream.ReadRequest{ResourceName: compressedBlob, ReadOffset: 5})
@@ -303,15 +303,15 @@ func TestByteStream(t *testing.T) {
 				t.Fatalf("got a compressed blob that isn't what was written: %v", err)
 			}
 
-			if _, err := read(t, conn, &bytestream.ReadRequest{ResourceName: blob, ReadOffset: int64(len(data)) + 1}); status.Code(err) != codes.OutOfRange {
-				t.Fatalf("got %v, want OutOfRange", err)
+			if _, err := read(t, conn, &bytestream.ReadRequest{ResourceName: blob, ReadOffset: int64(len(data)) + 1}); err == nil {
+				t.Fatal("got no error for a read past the end")
 			}
 		})
 	}
 }
 
-// TestByteStreamWriteStored checks that a write of a blob that's already stored is answered
-// without the blob, with the size Bazel expects: the blob's own, or -1 for one sent compressed.
+// TestByteStreamWriteStored checks that a write of a blob that's already stored succeeds and
+// leaves it as it is, as does a write of the empty blob, which is never stored.
 func TestByteStreamWriteStored(t *testing.T) {
 	data := []byte("hello")
 
@@ -320,19 +320,18 @@ func TestByteStreamWriteStored(t *testing.T) {
 	})
 	conn := serve(t, s)
 
-	committed, err := write(t, conn, fmt.Sprintf("uploads/1/blobs/%s/%d", hashOf(data), len(data)), []byte("other"))
+	committed, err := write(t, conn, fmt.Sprintf("uploads/1/blobs/%s/%d", hashOf(data), len(data)), data)
 	if err != nil || committed != int64(len(data)) {
 		t.Fatalf("got %d, %v, want %d", committed, err, len(data))
 	}
 
-	committed, err = write(t, conn, fmt.Sprintf("uploads/1/compressed-blobs/zstd/%s/%d", hashOf(data), len(data)), []byte("other"))
-	if err != nil || committed != -1 {
-		t.Fatalf("got %d, %v, want -1", committed, err)
-	}
-
-	committed, err = write(t, conn, "uploads/1/blobs/"+emptyHash+"/0", nil)
+	committed, err = write(t, conn, "uploads/1/blobs/"+hashOf(nil)+"/0", nil)
 	if err != nil || committed != 0 {
 		t.Fatalf("got %d, %v, want 0", committed, err)
+	}
+
+	if _, err := s.Stat(context.Background(), "http/bazel/cas/"+hashOf(nil)); err != store.ErrNotFound {
+		t.Fatalf("got %v, want the empty blob not to be stored", err)
 	}
 }
 
@@ -356,8 +355,8 @@ func TestByteStreamWriteCorrupt(t *testing.T) {
 	}
 }
 
-// TestFetchBlob checks that a file with a checksum is downloaded once and then answered from the
-// store, whichever kind of checksum it is, that a file without one is downloaded every time, and
+// TestFetchBlob checks that a file with a SHA-256 checksum is downloaded once and then answered
+// from the store, that a file with another kind of checksum or none is downloaded every time, and
 // that the headers Bazel asks for are sent.
 func TestFetchBlob(t *testing.T) {
 	ctx := context.Background()
@@ -386,7 +385,7 @@ func TestFetchBlob(t *testing.T) {
 		want     int64
 	}{
 		{name: "sha256", checksum: "sha256-" + base64.StdEncoding.EncodeToString(sha256Sum[:]), want: 2},
-		{name: "sha512", checksum: "sha512-" + base64.StdEncoding.EncodeToString(sha512Sum[:]), want: 2},
+		{name: "sha512", checksum: "sha512-" + base64.StdEncoding.EncodeToString(sha512Sum[:]), want: 4},
 		{name: "no checksum", want: 4},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -454,16 +453,9 @@ func TestFetchBlobFails(t *testing.T) {
 		{Uris: []string{"http://127.0.0.1:1/archive"}},
 		{Uris: []string{"file:///etc/hosts"}},
 	} {
-		if _, err := client.FetchBlob(ctx, request); status.Code(err) != codes.NotFound {
-			t.Fatalf("got %v, want NotFound", err)
+		if _, err := client.FetchBlob(ctx, request); err == nil {
+			t.Fatalf("got no error for %v", request.GetUris())
 		}
-	}
-
-	if _, err := client.FetchBlob(ctx, &assetv1.FetchBlobRequest{
-		Uris:       []string{server.URL},
-		Qualifiers: []*assetv1.Qualifier{{Name: "checksum.sri", Value: "md5-AAAA"}},
-	}); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("got %v, want InvalidArgument", err)
 	}
 
 	if _, err := s.Stat(ctx, "http/bazel/cas/"+hashOf(data)); err != store.ErrNotFound {

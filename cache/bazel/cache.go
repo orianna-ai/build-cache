@@ -7,8 +7,14 @@ import (
 	"net/http"
 	"path"
 
+	"github.com/buildbarn/bb-remote-asset/pkg/fetch"
+	"github.com/buildbarn/bb-storage/pkg/blobstore"
+	"github.com/buildbarn/bb-storage/pkg/blobstore/grpcservers"
+	"github.com/buildbarn/bb-storage/pkg/capabilities"
+	"github.com/buildbarn/bb-storage/pkg/zstd"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
+	klauspost "github.com/klauspost/compress/zstd"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/genproto/googleapis/bytestream"
 	"google.golang.org/grpc"
@@ -20,9 +26,12 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// emptyHash is the SHA-256 hash of no bytes. Bazel never uploads the empty blob, and expects every
-// cache to have it.
-const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+// maximumMessageSize is the largest message the cache sends or takes in one piece, which is gRPC's
+// own default limit.
+const maximumMessageSize = 4 * 1024 * 1024
+
+// readChunkSize is how much of a blob the cache sends Bazel in one message.
+const readChunkSize = 64 * 1024
 
 // Cache is a Bazel remote cache and remote downloader, which Bazel talks to over gRPC. It's the
 // part of the Remote Execution API a cache needs (`Capabilities`, `ActionCache`,
@@ -33,6 +42,9 @@ const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b
 //
 // Bazel only uses a remote downloader with a gRPC cache, and reads what it fetched from that cache,
 // which is why the HTTP cache can't serve downloads.
+//
+// The services themselves are Buildbarn's, from `bb-storage` and `bb-remote-asset`, reading and
+// writing the store through `blobAccess`.
 type Cache struct {
 	// Client downloads the files Bazel asks for that aren't in the store. The default is
 	// `http.DefaultClient`.
@@ -79,11 +91,51 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		),
 	)
 
-	executionv2.RegisterCapabilitiesServer(server, &capabilitiesService{})
-	executionv2.RegisterActionCacheServer(server, &actionCacheService{Cache: c})
-	executionv2.RegisterContentAddressableStorageServer(server, &casService{Cache: c})
-	bytestream.RegisterByteStreamServer(server, &byteStreamService{Cache: c})
-	assetv1.RegisterFetchServer(server, &fetchService{Cache: c})
+	blobs := blobstore.NewEmptyBlobInjectingBlobAccess(&blobAccess{
+		store:   c.Store,
+		logger:  c.Logger,
+		key:     blobKey,
+		buffers: blobstore.CASReadBufferFactory,
+		capabilities: &executionv2.CacheCapabilities{
+			DigestFunctions:             []executionv2.DigestFunction_Value{executionv2.DigestFunction_SHA256},
+			SymlinkAbsolutePathStrategy: executionv2.SymlinkAbsolutePathStrategy_ALLOWED,
+			SupportedCompressors:        []executionv2.Compressor_Value{executionv2.Compressor_ZSTD},
+		},
+	})
+
+	actions := &blobAccess{
+		store:   c.Store,
+		logger:  c.Logger,
+		key:     actionKey,
+		buffers: blobstore.ACReadBufferFactory,
+		capabilities: &executionv2.CacheCapabilities{
+			ActionCacheUpdateCapabilities: &executionv2.ActionCacheUpdateCapabilities{UpdateEnabled: true},
+		},
+	}
+
+	client := c.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+
+	// Bazel fails a build that asks for compression from a cache that doesn't offer it, so blobs are
+	// sent and taken as they are or compressed with zstd.
+	compression := zstd.NewUnboundedPool(
+		[]klauspost.EOption{klauspost.WithEncoderConcurrency(1)},
+		[]klauspost.DOption{klauspost.WithDecoderConcurrency(1)},
+	)
+
+	executionv2.RegisterCapabilitiesServer(
+		server,
+		capabilities.NewServer(capabilities.NewMergingProvider([]capabilities.Provider{blobs, actions})),
+	)
+	executionv2.RegisterActionCacheServer(server, grpcservers.NewActionCacheServer(actions, maximumMessageSize))
+	executionv2.RegisterContentAddressableStorageServer(
+		server,
+		grpcservers.NewContentAddressableStorageServer(blobs, maximumMessageSize),
+	)
+	bytestream.RegisterByteStreamServer(server, grpcservers.NewByteStreamServer(blobs, readChunkSize, compression))
+	assetv1.RegisterFetchServer(server, &fetchService{Cache: c, fetcher: fetch.NewHTTPFetcher(client, blobs)})
 
 	go func() {
 		<-ctx.Done()
@@ -101,20 +153,4 @@ func actionKey(hash string) string {
 // blobKey is where the store keeps the blob with `hash`.
 func blobKey(hash string) string {
 	return path.Join("http", "bazel", "cas", hash)
-}
-
-// validHash reports whether `hash` is a SHA-256 hash the way Bazel writes one, in lowercase hex.
-// Anything else can't be the name of an entry.
-func validHash(hash string) bool {
-	if len(hash) != 64 {
-		return false
-	}
-
-	for _, char := range hash {
-		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-			return false
-		}
-	}
-
-	return true
 }
