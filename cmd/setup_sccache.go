@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -46,5 +47,12 @@ disable_create_dir = true
 		return "", err
 	}
 
-	return exportVariable("SCCACHE_CONF", path) + exportVariableIfInstalled("RUSTC_WRAPPER", "sccache", "sccache"), nil
+	var script strings.Builder
+
+	script.WriteString(exportVariable("SCCACHE_CONF", path))
+	script.WriteString("if command -v sccache >/dev/null 2>&1; then\n")
+	script.WriteString(exportVariable("RUSTC_WRAPPER", "sccache"))
+	script.WriteString("fi\n")
+
+	return script.String(), nil
 }
