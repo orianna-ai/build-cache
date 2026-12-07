@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -25,13 +24,9 @@ func init() {
 }
 
 func setupCcache(httpAddress string) (string, error) {
-	var script strings.Builder
-
-	script.WriteString(exportVariable("CCACHE_REMOTE_STORAGE", fmt.Sprintf("http://%s/ccache", httpAddress)))
-	script.WriteString("if command -v ccache >/dev/null 2>&1; then\n")
-	script.WriteString(exportVariable("CMAKE_C_COMPILER_LAUNCHER", "ccache"))
-	script.WriteString(exportVariable("CMAKE_CXX_COMPILER_LAUNCHER", "ccache"))
-	script.WriteString("fi\n")
-
-	return script.String(), nil
+	return exportVariable("CCACHE_REMOTE_STORAGE", fmt.Sprintf("http://%s/ccache", httpAddress)) + `if command -v ccache >/dev/null 2>&1; then
+	[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ] || export CMAKE_C_COMPILER_LAUNCHER=ccache
+	[ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ] || export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
+`, nil
 }

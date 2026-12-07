@@ -15,11 +15,12 @@ func TestSetupCcache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "[ -n \"${CCACHE_REMOTE_STORAGE:-}\" ] || export CCACHE_REMOTE_STORAGE='http://127.0.0.1:12321/ccache'\n" +
-		"if command -v ccache >/dev/null 2>&1; then\n" +
-		"[ -n \"${CMAKE_C_COMPILER_LAUNCHER:-}\" ] || export CMAKE_C_COMPILER_LAUNCHER='ccache'\n" +
-		"[ -n \"${CMAKE_CXX_COMPILER_LAUNCHER:-}\" ] || export CMAKE_CXX_COMPILER_LAUNCHER='ccache'\n" +
-		"fi\n"
+	want := `[ -n "${CCACHE_REMOTE_STORAGE:-}" ] || export CCACHE_REMOTE_STORAGE='http://127.0.0.1:12321/ccache'
+if command -v ccache >/dev/null 2>&1; then
+	[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ] || export CMAKE_C_COMPILER_LAUNCHER=ccache
+	[ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ] || export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
+`
 
 	if script != want {
 		t.Fatalf("got %q, want %q", script, want)
