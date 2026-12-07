@@ -20,7 +20,7 @@ func TestSetupNx(t *testing.T) {
 		env  []string
 		want string
 	}{
-		{name: "unset", want: "http://127.0.0.1:12321/nx"},
+		{name: "unset", env: []string{}, want: "http://127.0.0.1:12321/nx"},
 		{
 			name: "already set",
 			env:  []string{"NX_SELF_HOSTED_REMOTE_CACHE_SERVER=http://custom"},

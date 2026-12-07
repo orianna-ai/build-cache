@@ -21,7 +21,7 @@ func TestSetupTurbo(t *testing.T) {
 		env  []string
 		want string
 	}{
-		{name: "unset", want: "http://127.0.0.1:12321/turbo build-cache build-cache"},
+		{name: "unset", env: []string{}, want: "http://127.0.0.1:12321/turbo build-cache build-cache"},
 		{
 			name: "already set",
 			env:  []string{"TURBO_API=http://custom", "TURBO_TEAM=team"},
