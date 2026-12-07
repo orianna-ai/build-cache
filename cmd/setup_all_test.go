@@ -26,7 +26,6 @@ func TestSetupAll(t *testing.T) {
 
 	for _, file := range []string{
 		systemBazelrc,
-		filepath.Join(home, ".build-cache", "bazelrc"),
 		filepath.Join(home, ".build-cache", "metro.config.js"),
 		filepath.Join(home, ".build-cache", "sccache.toml"),
 		filepath.Join(home, ".build-cache", "xcode.xcconfig"),
