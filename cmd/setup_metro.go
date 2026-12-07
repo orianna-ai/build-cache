@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -67,8 +66,7 @@ module.exports = (async () => {
 		return "", err
 	}
 
-	// The path holds the home directory, so it's quoted for the shell.
-	return fmt.Sprintf(`
-[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG='%s'
-`[1:], strings.ReplaceAll(path, "'", `'\''`)), nil
+	return `
+[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG="$HOME/.build-cache/metro.config.js"
+`[1:], nil
 }

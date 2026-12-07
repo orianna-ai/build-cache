@@ -57,10 +57,9 @@ COMPILATION_CACHE_REMOTE_SERVICE_PATH = %s
 		return "", includeXcconfig(existing, path)
 	}
 
-	// The path holds the home directory, so it's quoted for the shell.
-	return fmt.Sprintf(`
-[ -n "${XCODE_XCCONFIG_FILE:-}" ] || export XCODE_XCCONFIG_FILE='%s'
-`[1:], strings.ReplaceAll(path, "'", `'\''`)), nil
+	return `
+[ -n "${XCODE_XCCONFIG_FILE:-}" ] || export XCODE_XCCONFIG_FILE="$HOME/.build-cache/xcode.xcconfig"
+`[1:], nil
 }
 
 func includeXcconfig(xcconfig string, path string) error {

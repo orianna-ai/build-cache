@@ -20,7 +20,7 @@ func TestSetupMetro(t *testing.T) {
 
 	path := filepath.Join(home, ".build-cache", "metro.config.js")
 
-	if want := "[ -n \"${EXPO_OVERRIDE_METRO_CONFIG:-}\" ] || export EXPO_OVERRIDE_METRO_CONFIG='" + path + "'\n"; script != want {
+	if want := "[ -n \"${EXPO_OVERRIDE_METRO_CONFIG:-}\" ] || export EXPO_OVERRIDE_METRO_CONFIG=\"$HOME/.build-cache/metro.config.js\"\n"; script != want {
 		t.Fatalf("got %q, want %q", script, want)
 	}
 
