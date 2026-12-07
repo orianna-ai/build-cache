@@ -16,13 +16,16 @@ func TestSetupAll(t *testing.T) {
 	t.Setenv("GRADLE_USER_HOME", "")
 	t.Setenv("XCODE_XCCONFIG_FILE", "")
 
+	systemBazelrc = filepath.Join(t.TempDir(), "bazel.bazelrc")
+	t.Cleanup(func() { systemBazelrc = "/etc/bazel.bazelrc" })
+
 	script, err := setupAll("127.0.0.1:12321", "/tmp/llvm.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, file := range []string{
-		filepath.Join(home, ".bazelrc"),
+		systemBazelrc,
 		filepath.Join(home, ".build-cache", "bazelrc"),
 		filepath.Join(home, ".build-cache", "metro.config.js"),
 		filepath.Join(home, ".build-cache", "sccache.toml"),
