@@ -27,8 +27,9 @@ func TestServer(t *testing.T) {
 	}
 
 	config := Config{
-		HTTPAddress: "127.0.0.1:0",
-		LLVMSocket:  socket,
+		BazelAddress: "127.0.0.1:0",
+		HTTPAddress:  "127.0.0.1:0",
+		LLVMSocket:   socket,
 	}
 
 	store := memory.NewStore(memory.Config{

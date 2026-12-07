@@ -2,8 +2,12 @@ package cache
 
 // Config configures a `Server`.
 type Config struct {
-	// HTTPAddress is the TCP address to serve the HTTP cache on, for ccache, Gradle and Bazel. If
-	// it's empty, the HTTP cache isn't served.
+	// BazelAddress is the TCP address to serve the Bazel cache on, which is Bazel's remote cache and
+	// remote downloader over gRPC. If it's empty, the Bazel cache isn't served.
+	BazelAddress string
+
+	// HTTPAddress is the TCP address to serve the HTTP cache on, for ccache, Gradle and the other
+	// tools that speak HTTP. If it's empty, the HTTP cache isn't served.
 	HTTPAddress string
 
 	// LLVMSocket is the path of the Unix socket to serve the LLVM cache on, for Xcode. A socket left
