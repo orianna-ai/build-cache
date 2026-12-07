@@ -2,14 +2,17 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -17,10 +20,10 @@ import (
 var setupBazelCmd = &cobra.Command{
 	Use:   "bazel",
 	Short: "Point Bazel's remote cache at the http cache, or its remote cache and remote downloader at the bazel cache",
-	Long:  "Point Bazel's remote cache at the http cache, with a bazelrc at ~/.build-cache/bazelrc that ~/.bazelrc imports with try-import. The import is added to ~/.bazelrc if it isn't there yet. It sets no environment variables. Where the Bazel version is 8.6 or later, point Bazel's remote cache and its remote downloader at the bazel cache instead, so that Bazel also reads the files of external repositories from the cache, and downloads one itself if the cache can't. The version is the one Bazelisk would run: USE_BAZEL_VERSION, or else the .bazelversion of the working directory or the nearest directory above it that has one. Before 8.6, Bazel fails a build whose gRPC cache can't be reached, and fails to start with the options that stop that.",
+	Long:  "Point Bazel's remote cache at the http cache, with a bazelrc at ~/.build-cache/bazelrc that ~/.bazelrc imports with try-import. The import is added to ~/.bazelrc if it isn't there yet. It sets no environment variables. Where the Bazel version is 8.6 or later, point Bazel's remote cache and its remote downloader at the bazel cache instead, so that Bazel also reads the files of external repositories from the cache, and downloads one itself if the cache can't. The version is what bazel --version reports in the working directory, and a Bazel that isn't installed or doesn't answer within 10 seconds gets the http cache. Before 8.6, Bazel fails a build whose gRPC cache can't be reached, and fails to start with the options that stop that.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		script, err := setupBazel(bazelAddress, httpAddress)
+		script, err := setupBazel(cmd.Context(), bazelAddress, httpAddress)
 		cobra.CheckErr(err)
 
 		fmt.Fprint(cmd.OutOrStdout(), script)
@@ -31,7 +34,7 @@ func init() {
 	setupCmd.AddCommand(setupBazelCmd)
 }
 
-func setupBazel(bazelAddress string, httpAddress string) (string, error) {
+func setupBazel(ctx context.Context, bazelAddress string, httpAddress string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -41,7 +44,7 @@ func setupBazel(bazelAddress string, httpAddress string) (string, error) {
 
 	bazelrc := fmt.Sprintf("build --remote_cache=http://%s/bazel\n", httpAddress)
 
-	if supportsRemoteDownloader(bazelVersion()) {
+	if supportsRemoteDownloader(bazelVersion(ctx)) {
 		// The last three options keep a cache that can't be reached from failing the build: the
 		// download falls back to Bazel's own downloader, and the actions to running locally.
 		bazelrc = fmt.Sprintf(`common --remote_cache=grpc://%[1]s
@@ -92,39 +95,34 @@ func importBazelrc(bazelrc string, path string) error {
 	return err
 }
 
-// bazelVersion returns the Bazel version Bazelisk would run in the working directory, or "" if
-// nothing says: `USE_BAZEL_VERSION`, or else the first line of the `.bazelversion` in the working
-// directory or the nearest directory above it that has one.
-func bazelVersion() string {
-	if version := os.Getenv("USE_BAZEL_VERSION"); version != "" {
-		return version
-	}
+// bazelVersionTimeout is how long `bazel --version` gets to answer. It answers at once when Bazel
+// is installed, but Bazelisk downloads a Bazel it doesn't have yet first.
+const bazelVersionTimeout = 10 * time.Second
 
-	directory, err := os.Getwd()
+// bazelVersion returns the version `bazel --version` reports in the working directory, which is
+// where Bazelisk looks for the version to run, or "" if it can't be asked or doesn't answer in
+// time.
+func bazelVersion(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, bazelVersionTimeout)
+	defer cancel()
+
+	output, err := exec.CommandContext(ctx, "bazel", "--version").Output()
 	if err != nil {
 		return ""
 	}
 
-	for {
-		contents, err := os.ReadFile(filepath.Join(directory, ".bazelversion"))
-		if err == nil {
-			version, _, _ := strings.Cut(string(contents), "\n")
-
-			return strings.TrimSpace(version)
-		}
-
-		parent := filepath.Dir(directory)
-		if parent == directory {
-			return ""
-		}
-
-		directory = parent
+	// The output is `bazel 8.9.0`.
+	fields := strings.Fields(string(output))
+	if len(fields) != 2 || fields[0] != "bazel" {
+		return ""
 	}
+
+	return fields[1]
 }
 
 // supportsRemoteDownloader reports whether `version` is a Bazel that builds without a warning when
 // its gRPC cache can't be reached, which is 8.6 or later. A version that isn't `major.minor`
-// followed by anything, such as `latest` or one that's missing, isn't known to be.
+// followed by anything, such as one that's missing, isn't known to be.
 func supportsRemoteDownloader(version string) bool {
 	parts := strings.SplitN(version, ".", 3)
 	if len(parts) < 2 {

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,15 +12,14 @@ import (
 func TestSetupBazel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USE_BAZEL_VERSION", "")
-	t.Chdir(t.TempDir())
+	t.Setenv("PATH", t.TempDir())
 
 	if err := os.WriteFile(filepath.Join(home, ".bazelrc"), []byte("build --jobs=8"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	for range 2 {
-		script, err := setupBazel("127.0.0.1:12322", "127.0.0.1:12321")
+		script, err := setupBazel(context.Background(), "127.0.0.1:12322", "127.0.0.1:12321")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,43 +64,36 @@ common --incompatible_remote_local_fallback_for_remote_cache
 	local := "build --remote_cache=http://127.0.0.1:12321/bazel\n"
 
 	for _, test := range []struct {
-		name        string
-		environment string
-		file        string
-		want        string
+		name  string
+		bazel string
+		want  string
 	}{
-		{name: "file", file: "8.9.0\n", want: remote},
-		{name: "file with more lines", file: "8.6.0rc1\nfallback\n", want: remote},
-		{name: "later major", file: "9.0.0", want: remote},
-		{name: "older minor", file: "8.5.1\n", want: local},
-		{name: "older major", file: "7.9.0\n", want: local},
-		{name: "not a number", file: "latest\n", want: local},
-		{name: "environment", environment: "8.6.0", want: remote},
-		{name: "environment over file", environment: "8.4.2", file: "8.9.0\n", want: local},
-		{name: "neither", want: local},
+		{name: "supported", bazel: "echo bazel 8.9.0", want: remote},
+		{name: "first supported", bazel: "echo bazel 8.6.0rc1", want: remote},
+		{name: "later major", bazel: "echo bazel 9.0.0", want: remote},
+		{name: "older minor", bazel: "echo bazel 8.5.1", want: local},
+		{name: "older major", bazel: "echo bazel 7.9.0", want: local},
+		{name: "not a version", bazel: "echo bazel no_version", want: local},
+		{name: "something else", bazel: "echo 8.9.0", want: local},
+		{name: "fails", bazel: "echo bazel 8.9.0; exit 1", want: local},
+		{name: "not installed", want: local},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
-			t.Setenv("USE_BAZEL_VERSION", test.environment)
 
-			// Bazel is run from anywhere in a workspace, so the file is looked for above too.
-			workspace := t.TempDir()
-			directory := filepath.Join(workspace, "a", "b")
+			path := t.TempDir()
+			t.Setenv("PATH", path+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
 
-			if err := os.MkdirAll(directory, 0o755); err != nil {
-				t.Fatal(err)
-			}
+			if test.bazel != "" {
+				script := "#!/bin/sh\n[ \"$1\" = --version ] || exit 2\n" + test.bazel + "\n"
 
-			if test.file != "" {
-				if err := os.WriteFile(filepath.Join(workspace, ".bazelversion"), []byte(test.file), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(path, "bazel"), []byte(script), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
 
-			t.Chdir(directory)
-
-			if _, err := setupBazel("127.0.0.1:12322", "127.0.0.1:12321"); err != nil {
+			if _, err := setupBazel(context.Background(), "127.0.0.1:12322", "127.0.0.1:12321"); err != nil {
 				t.Fatal(err)
 			}
 
