@@ -51,5 +51,5 @@ disable_create_dir = true
 if command -v sccache >/dev/null 2>&1; then
 	[ -n "${RUSTC_WRAPPER:-}" ] || export RUSTC_WRAPPER=sccache
 fi
-`[1:], nil
+`, nil
 }
