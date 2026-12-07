@@ -61,7 +61,7 @@ disable_create_dir = true
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			command := exec.Command("/bin/sh", "-c", script)
-			command.Env = append(test.env, "HOME="+home)
+			command.Env = test.env
 
 			output, err := command.Output()
 			if err != nil {

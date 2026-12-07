@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/spf13/cobra"
 )
 
@@ -46,10 +47,10 @@ disable_create_dir = true
 		return "", err
 	}
 
-	return `
-[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF="$HOME/.build-cache/sccache.toml"
+	return fmt.Sprintf(`
+[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF=%s
 if command -v sccache >/dev/null 2>&1; then
 	[ -n "${RUSTC_WRAPPER:-}" ] || export RUSTC_WRAPPER=sccache
 fi
-`, nil
+`, shellescape.Quote(path)), nil
 }

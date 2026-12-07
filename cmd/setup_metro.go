@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/spf13/cobra"
 )
 
@@ -66,7 +67,7 @@ module.exports = (async () => {
 		return "", err
 	}
 
-	return `
-[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG="$HOME/.build-cache/metro.config.js"
-`, nil
+	return fmt.Sprintf(`
+[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG=%s
+`, shellescape.Quote(path)), nil
 }
