@@ -111,8 +111,8 @@ func (failingStore) Stat(context.Context, string) (int64, error) { return 0, err
 
 var errUnreachable = errors.New("unreachable")
 
-// TestStoreErrors checks that a read the store fails is a miss and a write it fails is accepted,
-// since Nx fails a task on any other answer, while a delete still reports the error.
+// TestStoreErrors checks that a read the store fails is a miss, a write it fails is accepted only
+// for Nx, and a delete still reports the error.
 func TestStoreErrors(t *testing.T) {
 	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: failingStore{}}
 
@@ -128,5 +128,12 @@ func TestStoreErrors(t *testing.T) {
 		if recorder.Code != want {
 			t.Errorf("%s: got status %d, want %d", method, recorder.Code, want)
 		}
+	}
+
+	recorder := httptest.NewRecorder()
+	cache.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/bazel/cas/123", strings.NewReader("x")))
+
+	if recorder.Code != http.StatusBadGateway {
+		t.Errorf("PUT: got status %d, want %d", recorder.Code, http.StatusBadGateway)
 	}
 }

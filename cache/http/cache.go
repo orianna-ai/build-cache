@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -56,8 +57,9 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
 // writes it, and `DELETE` removes it. A `GET` of `/turbo/v8/artifacts/status`, Turborepo's status
 // check under the path `setup turbo` points it at, reports remote caching as enabled, which
-// Turborepo otherwise warns is unavailable. A read the store fails is answered as a miss and a write
-// it fails as stored, so a build doesn't fail with it: Nx fails a task on any other answer.
+// Turborepo otherwise warns is unavailable. A read the store fails is answered as a miss. A write it
+// fails is answered as stored for Nx, which fails a task on an error, and as an error for every other
+// tool, since Bazel would otherwise upload a record that points at outputs the store doesn't have.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodGet && request.URL.Path == "/turbo/v8/artifacts/status" {
 		writer.Header().Set("Content-Type", "application/json")
@@ -108,6 +110,9 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	case http.MethodGet, http.MethodHead:
 		http.Error(writer, "not found", http.StatusNotFound)
 	case http.MethodPut:
+		if !strings.HasPrefix(key, "http/nx/") {
+			http.Error(writer, err.Error(), http.StatusBadGateway)
+		}
 	default:
 		http.Error(writer, err.Error(), http.StatusBadGateway)
 	}
