@@ -24,5 +24,6 @@ func init() {
 }
 
 func setupNx(httpAddress string) (string, error) {
-	return exportVariable("NX_SELF_HOSTED_REMOTE_CACHE_SERVER", fmt.Sprintf("http://%s/nx", httpAddress)), nil
+	return fmt.Sprintf(`[ -n "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-}" ] || export NX_SELF_HOSTED_REMOTE_CACHE_SERVER='http://%s/nx'
+`, httpAddress), nil
 }

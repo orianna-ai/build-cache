@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -66,5 +67,7 @@ module.exports = (async () => {
 		return "", err
 	}
 
-	return exportVariable("EXPO_OVERRIDE_METRO_CONFIG", path), nil
+	// The path holds the home directory, so it's quoted for the shell.
+	return fmt.Sprintf(`[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG='%s'
+`, strings.ReplaceAll(path, "'", `'\''`)), nil
 }
