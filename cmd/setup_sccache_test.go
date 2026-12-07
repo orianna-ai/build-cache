@@ -7,7 +7,8 @@ import (
 )
 
 // TestSetupSccache checks that the config lands in `~/.build-cache`, points sccache's WebDAV cache
-// at the HTTP cache, and turns off the directory requests the HTTP cache doesn't answer.
+// at the HTTP cache, and turns off the directory requests the HTTP cache doesn't answer, and that
+// Cargo's compiler wrapper is exported as sccache where it's installed.
 func TestSetupSccache(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -19,8 +20,11 @@ func TestSetupSccache(t *testing.T) {
 
 	path := filepath.Join(home, ".build-cache", "sccache.toml")
 
-	if want := "[ -n \"${SCCACHE_CONF:-}\" ] || export SCCACHE_CONF='" + path + "'\n"; script != want {
-		t.Fatalf("got %q, want %q", script, want)
+	wantScript := "[ -n \"${SCCACHE_CONF:-}\" ] || export SCCACHE_CONF='" + path + "'\n" +
+		"! command -v sccache >/dev/null 2>&1 || [ -n \"${RUSTC_WRAPPER:-}\" ] || export RUSTC_WRAPPER='sccache'\n"
+
+	if script != wantScript {
+		t.Fatalf("got %q, want %q", script, wantScript)
 	}
 
 	got, err := os.ReadFile(path)

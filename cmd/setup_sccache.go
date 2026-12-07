@@ -10,8 +10,8 @@ import (
 
 var setupSccacheCmd = &cobra.Command{
 	Use:   "sccache",
-	Short: "Write an sccache config that points sccache's cache at the http cache",
-	Long:  "Write an sccache config that points sccache's cache at the http cache, to ~/.build-cache/sccache.toml, and export SCCACHE_CONF, which points sccache at it.",
+	Short: "Write an sccache config that points sccache's cache at the http cache, and point Cargo's compiler at sccache",
+	Long:  "Write an sccache config that points sccache's cache at the http cache, to ~/.build-cache/sccache.toml, and export SCCACHE_CONF, which points sccache at it. If sccache is installed, also export RUSTC_WRAPPER, which makes Cargo compile through it. Cargo compiles a workspace's own crates incrementally unless CARGO_INCREMENTAL=0, and sccache can't cache those, so by default only dependencies are cached.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		script, err := setupSccache(httpAddress)
@@ -46,5 +46,5 @@ disable_create_dir = true
 		return "", err
 	}
 
-	return exportVariable("SCCACHE_CONF", path), nil
+	return exportVariable("SCCACHE_CONF", path) + exportVariableIfInstalled("RUSTC_WRAPPER", "sccache", "sccache"), nil
 }
