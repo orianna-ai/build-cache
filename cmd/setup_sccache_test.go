@@ -22,9 +22,10 @@ func TestSetupSccache(t *testing.T) {
 	path := filepath.Join(home, ".build-cache", "sccache.toml")
 
 	wantScript := "[ -n \"${SCCACHE_CONF:-}\" ] || export SCCACHE_CONF='" + path + "'\n" +
-		"if command -v sccache >/dev/null 2>&1; then\n" +
-		"[ -n \"${RUSTC_WRAPPER:-}\" ] || export RUSTC_WRAPPER='sccache'\n" +
-		"fi\n"
+		`if command -v sccache >/dev/null 2>&1; then
+	[ -n "${RUSTC_WRAPPER:-}" ] || export RUSTC_WRAPPER=sccache
+fi
+`
 
 	if script != wantScript {
 		t.Fatalf("got %q, want %q", script, wantScript)
