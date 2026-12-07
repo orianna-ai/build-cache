@@ -20,3 +20,10 @@ func init() {
 func exportVariable(name string, value string) string {
 	return fmt.Sprintf("[ -n \"${%s:-}\" ] || export %s='%s'\n", name, name, strings.ReplaceAll(value, "'", `'\''`))
 }
+
+// exportVariableIfInstalled is `exportVariable`, except that the variable is only exported in a
+// shell that has `program` on its `PATH`. It's for a variable that puts a program in front of a
+// compiler, which would fail every build on a machine that doesn't have the program.
+func exportVariableIfInstalled(name string, value string, program string) string {
+	return fmt.Sprintf("! command -v %s >/dev/null 2>&1 || %s", program, exportVariable(name, value))
+}
