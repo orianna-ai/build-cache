@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -92,5 +93,47 @@ func TestPutReadsSkippedBody(t *testing.T) {
 
 	if recorder.Code != http.StatusOK || body.Len() != 0 {
 		t.Fatalf("got status %d with %d bytes unread, want 200 with the body read", recorder.Code, body.Len())
+	}
+}
+
+// failingStore is a store that can't be reached.
+type failingStore struct{}
+
+func (failingStore) Delete(context.Context, string) error { return errUnreachable }
+
+func (failingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
+	return nil, 0, errUnreachable
+}
+
+func (failingStore) Put(context.Context, string, io.Reader, int64) error { return errUnreachable }
+
+func (failingStore) Stat(context.Context, string) (int64, error) { return 0, errUnreachable }
+
+var errUnreachable = errors.New("unreachable")
+
+// TestStoreErrors checks that a read the store fails is a miss, a write it fails is accepted only
+// for Nx, and a delete still reports the error.
+func TestStoreErrors(t *testing.T) {
+	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: failingStore{}}
+
+	for method, want := range map[string]int{
+		http.MethodGet:    http.StatusNotFound,
+		http.MethodHead:   http.StatusNotFound,
+		http.MethodPut:    http.StatusOK,
+		http.MethodDelete: http.StatusBadGateway,
+	} {
+		recorder := httptest.NewRecorder()
+		cache.ServeHTTP(recorder, httptest.NewRequest(method, "/nx/v1/cache/123", strings.NewReader("x")))
+
+		if recorder.Code != want {
+			t.Errorf("%s: got status %d, want %d", method, recorder.Code, want)
+		}
+	}
+
+	recorder := httptest.NewRecorder()
+	cache.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/bazel/cas/123", strings.NewReader("x")))
+
+	if recorder.Code != http.StatusBadGateway {
+		t.Errorf("PUT: got status %d, want %d", recorder.Code, http.StatusBadGateway)
 	}
 }
