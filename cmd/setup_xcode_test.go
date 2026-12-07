@@ -20,7 +20,7 @@ func TestSetupXcode(t *testing.T) {
 
 	path := filepath.Join(home, ".build-cache", "xcode.xcconfig")
 
-	if want := "[ -n \"${XCODE_XCCONFIG_FILE:-}\" ] || export XCODE_XCCONFIG_FILE=\"$HOME/.build-cache/xcode.xcconfig\"\n"; script != want {
+	if want := "\n[ -n \"${XCODE_XCCONFIG_FILE:-}\" ] || export XCODE_XCCONFIG_FILE=\"$HOME/.build-cache/xcode.xcconfig\"\n"; script != want {
 		t.Fatalf("got %q, want %q", script, want)
 	}
 

@@ -28,5 +28,5 @@ func setupTurbo(httpAddress string) (string, error) {
 [ -n "${TURBO_API:-}" ] || export TURBO_API='http://%s/turbo'
 [ -n "${TURBO_TEAM:-}" ] || export TURBO_TEAM='build-cache'
 [ -n "${TURBO_TOKEN:-}" ] || export TURBO_TOKEN='build-cache'
-`[1:], httpAddress), nil
+`, httpAddress), nil
 }

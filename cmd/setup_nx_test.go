@@ -9,7 +9,7 @@ func TestSetupNx(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := "[ -n \"${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-}\" ] || export NX_SELF_HOSTED_REMOTE_CACHE_SERVER='http://127.0.0.1:12321/nx'\n"; script != want {
+	if want := "\n[ -n \"${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-}\" ] || export NX_SELF_HOSTED_REMOTE_CACHE_SERVER='http://127.0.0.1:12321/nx'\n"; script != want {
 		t.Fatalf("got %q, want %q", script, want)
 	}
 }

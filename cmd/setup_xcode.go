@@ -59,7 +59,7 @@ COMPILATION_CACHE_REMOTE_SERVICE_PATH = %s
 
 	return `
 [ -n "${XCODE_XCCONFIG_FILE:-}" ] || export XCODE_XCCONFIG_FILE="$HOME/.build-cache/xcode.xcconfig"
-`[1:], nil
+`, nil
 }
 
 func includeXcconfig(xcconfig string, path string) error {

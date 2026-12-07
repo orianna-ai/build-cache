@@ -10,7 +10,8 @@ func TestSetupTurbo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := `[ -n "${TURBO_API:-}" ] || export TURBO_API='http://127.0.0.1:12321/turbo'
+	want := `
+[ -n "${TURBO_API:-}" ] || export TURBO_API='http://127.0.0.1:12321/turbo'
 [ -n "${TURBO_TEAM:-}" ] || export TURBO_TEAM='build-cache'
 [ -n "${TURBO_TOKEN:-}" ] || export TURBO_TOKEN='build-cache'
 `
