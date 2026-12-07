@@ -23,17 +23,6 @@
       "gomodUpdateImportPaths"
     ]
   },
-  "packageRules": [
-    {
-      "description": "The Bazel cache is built on Buildbarn's servers as they were before they were rewritten around content-defined chunking, and on the Remote APIs version those were written against. Newer versions don't compile together.",
-      "enabled": false,
-      "matchPackageNames": [
-        "github.com/bazelbuild/remote-apis",
-        "github.com/buildbarn/bb-remote-asset",
-        "github.com/buildbarn/bb-storage"
-      ]
-    }
-  ],
   "pre-commit": {
     "enabled": true
   },

@@ -1,15 +1,16 @@
 package bazel
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 
 	"github.com/bazelbuild/remote-apis/build/bazel/semver"
 	"github.com/buildbarn/bb-storage/pkg/blobstore"
-	"github.com/buildbarn/bb-storage/pkg/blobstore/buffer"
-	"github.com/buildbarn/bb-storage/pkg/blobstore/slicing"
+	"github.com/buildbarn/bb-storage/pkg/blobstore/coder"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
@@ -25,26 +26,28 @@ import (
 const findMissingConcurrency = 32
 
 // blobAccess is a `store.Store` as Buildbarn's `BlobAccess`, the storage its gRPC servers read and
-// write. One holds the blobs and another the action results, which differ in where an entry is
-// kept, how what's read is checked and what the cache says it can do.
-type blobAccess struct {
+// write. There's one for each kind of entry the servers keep, which differ in where an entry is
+// stored and how it's encoded. Every entry is small enough to hold in memory: Buildbarn splits a
+// large blob into chunks, and stores the list of them as an entry of its own.
+type blobAccess[T any] struct {
+	blobstore.NonPrefetchingBlobAccess
+
 	store  store.Store
 	logger *slog.Logger
 
-	// key is where the store keeps the entry with a hash.
-	key func(hash string) string
+	// prefix is where the store keeps this kind of entry, each named for its hash.
+	prefix string
 
-	// buffers wraps an entry read from the store in the check its kind needs: a blob must hash to
-	// its name, and an action result must parse.
-	buffers blobstore.ReadBufferFactory
+	// coder turns an entry into the bytes that are stored and back, and checks what's read.
+	coder coder.Coder[T, []byte]
 
 	// capabilities is what this part of the cache tells Bazel it can do.
 	capabilities *executionv2.CacheCapabilities
 }
 
 // GetCapabilities answers with this part of the cache's capabilities, which Buildbarn merges with
-// the other part's.
-func (b *blobAccess) GetCapabilities(
+// the other parts'.
+func (b *blobAccess[T]) GetCapabilities(
 	ctx context.Context,
 	instanceName digest.InstanceName,
 ) (*executionv2.ServerCapabilities, error) {
@@ -56,66 +59,52 @@ func (b *blobAccess) GetCapabilities(
 }
 
 // Get reads the entry named by `digest`. An entry the store fails to read is a miss, so the build
-// does the work rather than fail. An entry that fails its check is deleted, so it's stored again.
-func (b *blobAccess) Get(ctx context.Context, digest digest.Digest) buffer.Buffer {
-	key, err := b.keyOf(digest)
+// does the work rather than fail. An entry that isn't what its name says is deleted, so it's
+// stored again, and is a miss too.
+func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error) {
+	var none T
+
+	key, err := b.key(digest)
 	if err != nil {
-		return buffer.NewBufferFromError(err)
+		return none, err
 	}
 
-	body, _, err := b.store.Get(ctx, key)
+	data, err := b.read(ctx, key)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			b.logger.Warn("failed to get entry", slog.String("key", key), slog.Any("error", err))
 		}
 
-		return buffer.NewBufferFromError(status.Error(codes.NotFound, "not found"))
+		return none, status.Error(codes.NotFound, "not found")
 	}
 
-	return b.buffers.NewBufferFromReader(digest, body, func(valid bool) {
-		if valid {
-			return
-		}
+	value, err := b.coder.Decode(data, digest)
+	if err != nil {
+		b.logger.Warn("deleting corrupt entry", slog.String("key", key), slog.Any("error", err))
 
-		if err := b.store.Delete(context.WithoutCancel(ctx), key); err != nil {
+		if err := b.store.Delete(ctx, key); err != nil {
 			b.logger.Warn("failed to delete corrupt entry", slog.String("key", key), slog.Any("error", err))
 		}
-	})
+
+		return none, status.Error(codes.NotFound, "not found")
+	}
+
+	return value, nil
 }
 
-// GetFromComposite reads part of a larger blob, which only Buildbarn's own workers ask for.
-func (b *blobAccess) GetFromComposite(
-	ctx context.Context,
-	parentDigest digest.Digest,
-	childDigest digest.Digest,
-	slicer slicing.BlobSlicer,
-) buffer.Buffer {
-	return buffer.NewBufferFromError(status.Error(codes.Unimplemented, "composite blobs aren't supported"))
-}
-
-// Put stores `body` as the entry named by `digest`. Reading `body` fails if a blob doesn't hash to
-// its name, and the store keeps nothing of a body it couldn't read to its end.
-func (b *blobAccess) Put(ctx context.Context, digest digest.Digest, body buffer.Buffer) error {
-	key, err := b.keyOf(digest)
+// Put stores `value` as the entry named by `digest`.
+func (b *blobAccess[T]) Put(ctx context.Context, digest digest.Digest, value T) error {
+	key, err := b.key(digest)
 	if err != nil {
-		body.Discard()
 		return err
 	}
 
-	size, err := body.GetSizeBytes()
+	data, err := b.coder.Encode(value, digest)
 	if err != nil {
-		body.Discard()
 		return err
 	}
 
-	reader := body.ToReader()
-	defer reader.Close()
-
-	if err := b.store.Put(ctx, key, reader, size); err != nil {
-		if status.Code(err) == codes.InvalidArgument {
-			return err
-		}
-
+	if err := b.store.Put(ctx, key, bytes.NewReader(data), int64(len(data))); err != nil {
 		return status.Error(codes.Unavailable, err.Error())
 	}
 
@@ -124,7 +113,7 @@ func (b *blobAccess) Put(ctx context.Context, digest digest.Digest, body buffer.
 
 // FindMissing answers with the entries that aren't stored, so that Bazel uploads them. An entry the
 // store fails to look up is answered as missing.
-func (b *blobAccess) FindMissing(ctx context.Context, digests digest.Set) (digest.Set, error) {
+func (b *blobAccess[T]) FindMissing(ctx context.Context, digests digest.Set) (digest.Set, error) {
 	var mutex sync.Mutex
 
 	missing := digest.NewSetBuilder(digests.Length())
@@ -134,7 +123,7 @@ func (b *blobAccess) FindMissing(ctx context.Context, digests digest.Set) (diges
 
 	for _, entry := range digests.Items() {
 		group.Go(func() error {
-			key, err := b.keyOf(entry)
+			key, err := b.key(entry)
 			if err != nil {
 				return err
 			}
@@ -161,12 +150,23 @@ func (b *blobAccess) FindMissing(ctx context.Context, digests digest.Set) (diges
 	return missing.Build(), nil
 }
 
-// keyOf is where the store keeps the entry named by `digest`, which must be a SHA-256 digest: it's
-// the only kind the cache tells Bazel it takes, and the only kind the HTTP cache stores.
-func (b *blobAccess) keyOf(digest digest.Digest) (string, error) {
+// key is where the store keeps the entry named by `digest`, which must be a SHA-256 digest: it's
+// the only kind the cache tells Bazel it takes.
+func (b *blobAccess[T]) key(digest digest.Digest) (string, error) {
 	if digest.GetDigestFunction().GetEnumValue() != executionv2.DigestFunction_SHA256 {
 		return "", status.Errorf(codes.InvalidArgument, "%s is not a SHA-256 digest", digest)
 	}
 
-	return b.key(digest.GetHashString()), nil
+	return b.prefix + digest.GetHashString(), nil
+}
+
+// read reads the whole entry at `key`.
+func (b *blobAccess[T]) read(ctx context.Context, key string) ([]byte, error) {
+	body, _, err := b.store.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+
+	return io.ReadAll(body)
 }
