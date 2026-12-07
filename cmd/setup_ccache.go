@@ -30,5 +30,5 @@ if command -v ccache >/dev/null 2>&1; then
 	[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ] || export CMAKE_C_COMPILER_LAUNCHER=ccache
 	[ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ] || export CMAKE_CXX_COMPILER_LAUNCHER=ccache
 fi
-`[1:], httpAddress), nil
+`, httpAddress), nil
 }
