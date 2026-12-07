@@ -36,7 +36,7 @@ func setupSccache(httpAddress string) (string, error) {
 
 	config := fmt.Sprintf(`[cache.webdav]
 endpoint = "http://%s/sccache"
-disable_create_dir = true
+key_prefix = ""
 `, httpAddress)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

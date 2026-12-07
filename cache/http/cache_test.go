@@ -14,7 +14,8 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestCache runs the requests a ccache, Gradle or Turborepo build makes, in order, against one cache.
+// TestCache runs the requests a ccache, Gradle, sccache or Turborepo build makes, in order, against
+// one cache.
 func TestCache(t *testing.T) {
 	server := httptest.NewServer(&Cache{
 		Logger: slog.New(slog.DiscardHandler),
@@ -38,6 +39,22 @@ func TestCache(t *testing.T) {
 		{name: "cleaned", method: http.MethodGet, path: "/cache/ab/../ab/cdef", wantStatus: http.StatusOK, wantBody: "hello"},
 		{name: "chunked put", method: http.MethodPut, path: "/chunked", body: io.MultiReader(strings.NewReader("hi")), wantStatus: http.StatusOK},
 		{name: "chunked hit", method: http.MethodGet, path: "/chunked", wantStatus: http.StatusOK, wantBody: "hi"},
+		{name: "mkcol", method: "MKCOL", path: "/cache/ab/", wantStatus: http.StatusCreated},
+		{
+			name:       "propfind directory",
+			method:     "PROPFIND",
+			path:       "/cache/ab/",
+			wantStatus: http.StatusMultiStatus,
+			wantBody:   "<D:href>/cache/ab/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype>",
+		},
+		{
+			name:       "propfind entry",
+			method:     "PROPFIND",
+			path:       "/cache/ab/cdef",
+			wantStatus: http.StatusMultiStatus,
+			wantBody:   "<D:href>/cache/ab/cdef</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>5</D:getcontentlength>",
+		},
+		{name: "propfind miss", method: "PROPFIND", path: "/cache/ab/missing", wantStatus: http.StatusNotFound},
 		{name: "delete", method: http.MethodDelete, path: "/cache/ab/cdef", wantStatus: http.StatusOK},
 		{name: "deleted", method: http.MethodGet, path: "/cache/ab/cdef", wantStatus: http.StatusNotFound},
 		{name: "post", method: http.MethodPost, path: "/cache/ab/cdef", wantStatus: http.StatusMethodNotAllowed},
@@ -67,7 +84,7 @@ func TestCache(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if test.wantBody != "" && string(body) != test.wantBody {
+			if test.wantBody != "" && !strings.Contains(string(body), test.wantBody) {
 				t.Fatalf("got body %q, want %q", body, test.wantBody)
 			}
 		})

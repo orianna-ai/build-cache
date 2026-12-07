@@ -2,7 +2,9 @@ package http
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -20,7 +22,9 @@ import (
 // Cache is an HTTP cache: `GET` and `HEAD` read an entry, `PUT` writes one, and `DELETE` removes
 // one, with the request path as its key. That's the protocol of ccache's `http` remote storage,
 // Gradle's HTTP build cache, Bazel's HTTP remote cache, Nx's self-hosted remote cache and
-// Turborepo's remote cache, so one cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
+// Turborepo's remote cache, so one cache serves all of them. `MKCOL` and `PROPFIND` are answered
+// as far as sccache's WebDAV storage needs, which checks for an entry's directories and creates
+// them before it writes the entry. A miss is a `404 Not Found`, which every client treats as a miss. A
 // store error is a `502 Bad Gateway`, which clients report and then build without the cache,
 // except Nx, which fails the task.
 type Cache struct {
@@ -57,7 +61,9 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
 // writes it, and `DELETE` removes it. A `GET` of `/turbo/v8/artifacts/status`, Turborepo's status
 // check under the path `setup turbo` points it at, reports remote caching as enabled, which
-// Turborepo otherwise warns is unavailable. A read the store fails is answered as a miss. A write it
+// Turborepo otherwise warns is unavailable. Entries have no directories, so a `MKCOL` creates
+// nothing and a `PROPFIND` reports every path that ends in a slash as a directory that exists, and
+// any other path as the entry there. A read the store fails is answered as a miss. A write it
 // fails is answered as stored for Nx, which fails a task on an error, and as an error for every other
 // tool, since Bazel would otherwise upload a record that points at outputs the store doesn't have.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -87,8 +93,14 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	case http.MethodPut:
 		err = c.put(request, key)
 
+	case "MKCOL":
+		writer.WriteHeader(http.StatusCreated)
+
+	case "PROPFIND":
+		err = c.propfind(writer, request, key)
+
 	default:
-		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
+		writer.Header().Set("Allow", "DELETE, GET, HEAD, MKCOL, PROPFIND, PUT")
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -107,7 +119,7 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	switch request.Method {
-	case http.MethodGet, http.MethodHead:
+	case http.MethodGet, http.MethodHead, "PROPFIND":
 		http.Error(writer, "not found", http.StatusNotFound)
 	case http.MethodPut:
 		if !strings.HasPrefix(key, "http/nx/") {
@@ -133,6 +145,43 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 	if _, err := io.Copy(writer, body); err != nil {
 		c.Logger.Warn("failed to send entry", slog.String("key", key), slog.Any("error", err))
 	}
+
+	return nil
+}
+
+// propfind describes the request path as WebDAV does, in a `207 Multi-Status`: as a directory if it
+// ends in a slash, and otherwise as the entry at `key`, with its size. The store keeps no
+// modification times, and sccache's WebDAV client rejects a description without one, so it's
+// always the current time.
+func (c *Cache) propfind(writer http.ResponseWriter, request *http.Request, key string) error {
+	_, _ = io.Copy(io.Discard, request.Body)
+
+	properties := "<D:resourcetype><D:collection/></D:resourcetype>"
+
+	if !strings.HasSuffix(request.URL.Path, "/") {
+		size, err := c.Store.Stat(request.Context(), key)
+		if err != nil {
+			return err
+		}
+
+		properties = fmt.Sprintf("<D:resourcetype/><D:getcontentlength>%d</D:getcontentlength>", size)
+	}
+
+	var href strings.Builder
+	if err := xml.EscapeText(&href, []byte(request.URL.EscapedPath())); err != nil {
+		return err
+	}
+
+	writer.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	writer.WriteHeader(http.StatusMultiStatus)
+
+	_, _ = fmt.Fprintf(
+		writer,
+		`<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>%s</D:href><D:propstat><D:prop>%s<D:getlastmodified>%s</D:getlastmodified></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`,
+		href.String(),
+		properties,
+		time.Now().UTC().Format(http.TimeFormat),
+	)
 
 	return nil
 }
