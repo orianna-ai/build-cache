@@ -8,20 +8,19 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
 
-var setupBazelRemoteDownloader bool
-
 var setupBazelCmd = &cobra.Command{
 	Use:   "bazel",
 	Short: "Point Bazel's remote cache at the http cache, or its remote cache and remote downloader at the bazel cache",
-	Long:  "Point Bazel's remote cache at the http cache, with a bazelrc at ~/.build-cache/bazelrc that ~/.bazelrc imports with try-import. The import is added to ~/.bazelrc if it isn't there yet. It sets no environment variables. With --remote-downloader, point Bazel's remote cache and its remote downloader at the bazel cache instead, so that Bazel also reads the files of external repositories from the cache, and downloads one itself if the cache can't. That needs Bazel 8.6 or later: Bazel only uses a remote downloader with a gRPC cache, and before 8.6 it fails a build whose gRPC cache can't be reached, and fails to start with the options that stop that.",
+	Long:  "Point Bazel's remote cache at the http cache, with a bazelrc at ~/.build-cache/bazelrc that ~/.bazelrc imports with try-import. The import is added to ~/.bazelrc if it isn't there yet. It sets no environment variables. Where the Bazel version is 8.6 or later, point Bazel's remote cache and its remote downloader at the bazel cache instead, so that Bazel also reads the files of external repositories from the cache, and downloads one itself if the cache can't. The version is the one Bazelisk would run: USE_BAZEL_VERSION, or else the .bazelversion of the working directory or the nearest directory above it that has one. Before 8.6, Bazel fails a build whose gRPC cache can't be reached, and fails to start with the options that stop that.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		script, err := setupBazel(bazelAddress, httpAddress, setupBazelRemoteDownloader)
+		script, err := setupBazel(bazelAddress, httpAddress)
 		cobra.CheckErr(err)
 
 		fmt.Fprint(cmd.OutOrStdout(), script)
@@ -30,11 +29,9 @@ var setupBazelCmd = &cobra.Command{
 
 func init() {
 	setupCmd.AddCommand(setupBazelCmd)
-
-	setupBazelCmd.Flags().BoolVar(&setupBazelRemoteDownloader, "remote-downloader", false, "also download the files of external repositories through the cache, which needs Bazel 8.6 or later")
 }
 
-func setupBazel(bazelAddress string, httpAddress string, remoteDownloader bool) (string, error) {
+func setupBazel(bazelAddress string, httpAddress string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -44,7 +41,7 @@ func setupBazel(bazelAddress string, httpAddress string, remoteDownloader bool) 
 
 	bazelrc := fmt.Sprintf("build --remote_cache=http://%s/bazel\n", httpAddress)
 
-	if remoteDownloader {
+	if supportsRemoteDownloader(bazelVersion()) {
 		// The last three options keep a cache that can't be reached from failing the build: the
 		// download falls back to Bazel's own downloader, and the actions to running locally.
 		bazelrc = fmt.Sprintf(`common --remote_cache=grpc://%[1]s
@@ -93,4 +90,56 @@ func importBazelrc(bazelrc string, path string) error {
 	}
 
 	return err
+}
+
+// bazelVersion returns the Bazel version Bazelisk would run in the working directory, or "" if
+// nothing says: `USE_BAZEL_VERSION`, or else the first line of the `.bazelversion` in the working
+// directory or the nearest directory above it that has one.
+func bazelVersion() string {
+	if version := os.Getenv("USE_BAZEL_VERSION"); version != "" {
+		return version
+	}
+
+	directory, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+
+	for {
+		contents, err := os.ReadFile(filepath.Join(directory, ".bazelversion"))
+		if err == nil {
+			version, _, _ := strings.Cut(string(contents), "\n")
+
+			return strings.TrimSpace(version)
+		}
+
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return ""
+		}
+
+		directory = parent
+	}
+}
+
+// supportsRemoteDownloader reports whether `version` is a Bazel that builds without a warning when
+// its gRPC cache can't be reached, which is 8.6 or later. A version that isn't `major.minor`
+// followed by anything, such as `latest` or one that's missing, isn't known to be.
+func supportsRemoteDownloader(version string) bool {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+
+	major, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return false
+	}
+
+	minor, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return false
+	}
+
+	return major > 8 || (major == 8 && minor >= 6)
 }

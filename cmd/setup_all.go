@@ -26,7 +26,7 @@ func init() {
 
 func setupAll(bazelAddress string, httpAddress string, llvmSocket string) (string, error) {
 	setups := []func() (string, error){
-		func() (string, error) { return setupBazel(bazelAddress, httpAddress, false) },
+		func() (string, error) { return setupBazel(bazelAddress, httpAddress) },
 		func() (string, error) { return setupCcache(httpAddress) },
 		func() (string, error) { return setupGradle(httpAddress) },
 		func() (string, error) { return setupMetro(httpAddress) },

@@ -20,7 +20,6 @@ Point your build tools at the cache:
 ```sh
 eval "$(build-cache setup all)"
 eval "$(build-cache setup bazel)"
-eval "$(build-cache setup bazel --remote-downloader)"
 eval "$(build-cache setup ccache)"
 eval "$(build-cache setup gradle)"
 eval "$(build-cache setup metro)"
@@ -30,8 +29,8 @@ eval "$(build-cache setup turbo)"
 eval "$(build-cache setup xcode)"
 ```
 
-`setup bazel --remote-downloader` also shares the files Bazel downloads for external repositories,
-which it otherwise keeps in its repository cache, and needs Bazel 8.6 or later.
+Run in a workspace whose `.bazelversion` is 8.6 or later, `setup bazel` also shares the files Bazel
+downloads for external repositories, which it otherwise keeps in its repository cache.
 
 Serve the build cache while you build:
 
