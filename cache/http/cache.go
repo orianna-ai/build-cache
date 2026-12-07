@@ -56,7 +56,8 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
 // writes it, and `DELETE` removes it. A `GET` of `/turbo/v8/artifacts/status`, Turborepo's status
 // check under the path `setup turbo` points it at, reports remote caching as enabled, which
-// Turborepo otherwise warns is unavailable.
+// Turborepo otherwise warns is unavailable. A read the store fails is answered as a miss and a write
+// it fails as stored, so a build doesn't fail with it: Nx fails a task on any other answer.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodGet && request.URL.Path == "/turbo/v8/artifacts/status" {
 		writer.Header().Set("Content-Type", "application/json")
@@ -92,14 +93,23 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 	if errors.Is(err, store.ErrNotFound) {
 		http.Error(writer, "not found", http.StatusNotFound)
-	} else if err != nil {
-		c.Logger.Warn(
-			"failed to serve request",
-			slog.String("method", request.Method),
-			slog.String("key", key),
-			slog.Any("error", err),
-		)
+		return
+	} else if err == nil {
+		return
+	}
 
+	c.Logger.Warn(
+		"failed to serve request",
+		slog.String("method", request.Method),
+		slog.String("key", key),
+		slog.Any("error", err),
+	)
+
+	switch request.Method {
+	case http.MethodGet, http.MethodHead:
+		http.Error(writer, "not found", http.StatusNotFound)
+	case http.MethodPut:
+	default:
 		http.Error(writer, err.Error(), http.StatusBadGateway)
 	}
 }
