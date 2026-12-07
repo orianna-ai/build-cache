@@ -30,7 +30,6 @@ func init() {
 	setupCmd.AddCommand(setupBazelCmd)
 }
 
-// systemBazelrc is the bazelrc Bazel reads before a workspace's, so the workspace's options win.
 var systemBazelrc = "/etc/bazel.bazelrc"
 
 func setupBazel(httpAddress string) (string, error) {
@@ -41,15 +40,11 @@ func setupBazel(httpAddress string) (string, error) {
 
 	path := filepath.Join(home, ".build-cache", "bazelrc")
 
-	// Bazel applies every common option before every build option, whatever file each is in, so
-	// this is common to let a workspace's build --remote_cache win too.
-	bazelrc := fmt.Sprintf("common --remote_cache=http://%s/bazel\n", httpAddress)
-
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
 
-	if err := os.WriteFile(path, []byte(bazelrc), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(fmt.Sprintf("common --remote_cache=http://%s/bazel\n", httpAddress)), 0o644); err != nil {
 		return "", err
 	}
 
