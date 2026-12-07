@@ -24,9 +24,10 @@ func init() {
 }
 
 func setupCcache(httpAddress string) (string, error) {
-	return exportVariable("CCACHE_REMOTE_STORAGE", fmt.Sprintf("http://%s/ccache", httpAddress)) + `if command -v ccache >/dev/null 2>&1; then
+	return fmt.Sprintf(`[ -n "${CCACHE_REMOTE_STORAGE:-}" ] || export CCACHE_REMOTE_STORAGE=http://%s/ccache
+if command -v ccache >/dev/null 2>&1; then
 	[ -n "${CMAKE_C_COMPILER_LAUNCHER:-}" ] || export CMAKE_C_COMPILER_LAUNCHER=ccache
 	[ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ] || export CMAKE_CXX_COMPILER_LAUNCHER=ccache
 fi
-`, nil
+`, httpAddress), nil
 }
