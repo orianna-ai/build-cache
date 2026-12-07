@@ -2,12 +2,14 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
 // TestSetupXcode checks that the xcconfig lands in `~/.build-cache`, turns on the compilation
-// cache, and points it at the LLVM socket.
+// cache, and points it at the LLVM socket, and that running the printed shell code exports it as
+// Xcode's xcconfig unless one is already set.
 func TestSetupXcode(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -20,8 +22,29 @@ func TestSetupXcode(t *testing.T) {
 
 	path := filepath.Join(home, ".build-cache", "xcode.xcconfig")
 
-	if want := "\n[ -n \"${XCODE_XCCONFIG_FILE:-}\" ] || export XCODE_XCCONFIG_FILE=\"$HOME/.build-cache/xcode.xcconfig\"\n"; script != want {
-		t.Fatalf("got %q, want %q", script, want)
+	shell := "set -eu\n" + script + `printf '%s' "$XCODE_XCCONFIG_FILE"`
+
+	for _, test := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{name: "unset", want: path},
+		{name: "already set", env: []string{"XCODE_XCCONFIG_FILE=/custom.xcconfig"}, want: "/custom.xcconfig"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			command := exec.Command("/bin/sh", "-c", shell)
+			command.Env = append(test.env, "HOME="+home)
+
+			output, err := command.Output()
+			if err != nil {
+				t.Fatalf("%v running\n%s", err, shell)
+			}
+
+			if string(output) != test.want {
+				t.Fatalf("got %q, want %q", output, test.want)
+			}
+		})
 	}
 
 	got, err := os.ReadFile(path)
