@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -47,11 +46,10 @@ disable_create_dir = true
 		return "", err
 	}
 
-	// The path holds the home directory, so it's quoted for the shell.
-	return fmt.Sprintf(`
-[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF='%s'
+	return `
+[ -n "${SCCACHE_CONF:-}" ] || export SCCACHE_CONF="$HOME/.build-cache/sccache.toml"
 if command -v sccache >/dev/null 2>&1; then
 	[ -n "${RUSTC_WRAPPER:-}" ] || export RUSTC_WRAPPER=sccache
 fi
-`[1:], strings.ReplaceAll(path, "'", `'\''`)), nil
+`[1:], nil
 }

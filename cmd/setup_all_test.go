@@ -37,7 +37,7 @@ func TestSetupAll(t *testing.T) {
 	commandScript := script + `printf '%s\n' "$CCACHE_REMOTE_STORAGE" "$EXPO_OVERRIDE_METRO_CONFIG" "$NX_SELF_HOSTED_REMOTE_CACHE_SERVER" "$SCCACHE_CONF" "$TURBO_API" "$TURBO_TEAM" "$TURBO_TOKEN" "$XCODE_XCCONFIG_FILE"`
 
 	command := exec.Command("/bin/sh", "-c", commandScript)
-	command.Env = []string{"XCODE_XCCONFIG_FILE=/custom.xcconfig"}
+	command.Env = []string{"HOME=" + home, "XCODE_XCCONFIG_FILE=/custom.xcconfig"}
 
 	output, err := command.Output()
 	if err != nil {
