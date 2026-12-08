@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -538,7 +539,8 @@ func TestRunCachedResets(t *testing.T) {
 }
 
 // TestRunCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
-// own path, and that a restore that can't unpack all of them replaces none.
+// own path, whatever order they are asked for in, and that a key that doesn't hold exactly the
+// outputs asked for restores none of them.
 func TestRunCachedSavesEachOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
@@ -562,91 +564,99 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restored := []string{
-		filepath.Join(dir, "restored", "app"),
-		filepath.Join(dir, "restored", "nested", "deps"),
-		filepath.Join(dir, "restored", "log"),
+	for _, output := range outputs {
+		if err := os.RemoveAll(output); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if err := restoreOutputs(ctx, address, "key", restored); err != nil {
+	if err := restoreOutputs(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
 		t.Fatal(err)
 	}
 
 	for file, want := range map[string]string{
-		filepath.Join(restored[0], "bin", "app"): "app\n",
-		filepath.Join(restored[1], "lock"):       "deps\n",
-		restored[2]:                              "log\n",
+		filepath.Join(outputs[0], "bin", "app"): "app\n",
+		filepath.Join(outputs[1], "lock"):       "deps\n",
+		outputs[2]:                              "log\n",
 	} {
 		if data, _ := os.ReadFile(file); string(data) != want {
 			t.Fatalf("got %s %q, want %q", file, data, want)
 		}
 	}
 
-	untouched := []string{
-		filepath.Join(dir, "untouched", "app"),
-		filepath.Join(dir, "untouched", "deps"),
-		filepath.Join(dir, "untouched", "log"),
-		filepath.Join(dir, "untouched", "extra"),
-	}
+	other := filepath.Join(dir, "other")
 
-	for _, target := range untouched {
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	for name, targets := range map[string][]string{
+		"more outputs":       append([]string{other}, outputs...),
+		"fewer outputs":      outputs[:2],
+		"a different output": {outputs[0], outputs[1], other},
+	} {
+		for _, target := range append([]string{other}, outputs...) {
+			if err := os.RemoveAll(target); err != nil {
+				t.Fatal(err)
+			}
 
-		if err := os.WriteFile(target, []byte("kept\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := restoreOutputs(ctx, address, "key", untouched); err == nil {
-		t.Fatal("restored more outputs than were saved")
-	}
-
-	for _, target := range untouched {
-		if data, _ := os.ReadFile(target); string(data) != "kept\n" {
-			t.Fatalf("got %s %q, want it kept", target, data)
-		}
-	}
-}
-
-// TestRunCachedRestoresFilesBeforeOtherOutputs checks that a file saved before other outputs, even
-// one that fills its last tar block, leaves the next output readable.
-func TestRunCachedRestoresFilesBeforeOtherOutputs(t *testing.T) {
-	server := httptest.NewServer(&httpcache.Cache{
-		Logger: slog.New(slog.DiscardHandler),
-		Store:  memory.NewStore(memory.Config{}),
-	})
-	defer server.Close()
-
-	address := strings.TrimPrefix(server.URL, "http://")
-	ctx := context.Background()
-	dir := t.TempDir()
-	block := strings.Repeat("x", 512)
-
-	for _, contents := range []string{"short\n", block} {
-		outputs := []string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}
-
-		for _, output := range outputs {
-			if err := os.WriteFile(output, []byte(contents), 0o644); err != nil {
+			if err := os.WriteFile(target, []byte("kept\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
 
-		if err := saveOutputs(ctx, address, contents, outputs); err != nil {
-			t.Fatal(err)
+		if err := restoreOutputs(ctx, address, "key", targets); err == nil {
+			t.Fatalf("restored %s than were saved", name)
 		}
 
-		restored := []string{filepath.Join(dir, "restored", "first"), filepath.Join(dir, "restored", "second")}
-		if err := restoreOutputs(ctx, address, contents, restored); err != nil {
-			t.Fatal(err)
-		}
-
-		for _, file := range restored {
-			if data, _ := os.ReadFile(file); string(data) != contents {
-				t.Fatalf("got %s %q, want %q", file, data, contents)
+		for _, target := range append([]string{other}, outputs...) {
+			if data, _ := os.ReadFile(target); string(data) != "kept\n" {
+				t.Fatalf("got %s %q after restoring %s, want it kept", target, data, name)
 			}
 		}
+	}
+}
+
+// TestRunCachedReadsOutputsWithStandardTools checks that several outputs are saved as one tar
+// archive, each under a name of its own.
+func TestRunCachedReadsOutputsWithStandardTools(t *testing.T) {
+	dir := t.TempDir()
+	outputs := []string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}
+
+	if err := os.MkdirAll(outputs[0], 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, file := range []string{filepath.Join(outputs[0], "file"), outputs[1]} {
+		if err := os.WriteFile(file, []byte("contents\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var archive bytes.Buffer
+	if err := packOutputs(&archive, outputs); err != nil {
+		t.Fatal(err)
+	}
+
+	zstdReader, err := zstd.NewReader(&archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zstdReader.Close()
+
+	var names []string
+
+	tarReader := tar.NewReader(zstdReader)
+	for {
+		header, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+
+		names = append(names, header.Name)
+	}
+
+	want := []string{outputName(outputs[0]) + "/", outputName(outputs[0]) + "/file", outputName(outputs[1])}
+	if !slices.Equal(names, want) {
+		t.Fatalf("got entries %q, want %q", names, want)
 	}
 }
 

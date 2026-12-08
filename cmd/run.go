@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/spf13/cobra"
@@ -162,8 +164,9 @@ func outputURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-// saveOutputs saves the outputs under `key`, each as a tar archive in one zstd stream, so a single
-// output is saved as one archive.
+// saveOutputs saves the outputs under `key` as one zstd-compressed tar archive. A single output is
+// the archive's root, so it can be restored to any path. Several are each saved under a name made
+// from their path, which is how a restore tells them apart.
 func saveOutputs(ctx context.Context, httpAddress string, key string, sources []string) error {
 	for _, source := range sources {
 		if _, err := os.Lstat(source); err != nil {
@@ -202,19 +205,33 @@ func packOutputs(writer io.Writer, sources []string) error {
 		return err
 	}
 
+	tarWriter := tar.NewWriter(zstdWriter)
+
 	for _, source := range sources {
-		if err := packOutput(zstdWriter, source); err != nil {
+		name := "."
+		if len(sources) > 1 {
+			name = outputName(source)
+		}
+
+		if err := packOutput(tarWriter, source, name); err != nil {
 			return err
 		}
+	}
+
+	if err := tarWriter.Close(); err != nil {
+		return err
 	}
 
 	return zstdWriter.Close()
 }
 
-func packOutput(writer io.Writer, source string) error {
-	tarWriter := tar.NewWriter(writer)
+// outputName is the name an output's entries are saved under when a key holds several outputs.
+func outputName(output string) string {
+	return url.PathEscape(filepath.ToSlash(filepath.Clean(output)))
+}
 
-	err := filepath.WalkDir(source, func(file string, entry fs.DirEntry, err error) error {
+func packOutput(tarWriter *tar.Writer, source string, name string) error {
+	return filepath.WalkDir(source, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -243,9 +260,9 @@ func packOutput(writer io.Writer, source string) error {
 			return err
 		}
 
-		header.Name = "./" + filepath.ToSlash(relative)
+		header.Name = name + "/" + filepath.ToSlash(relative)
 		if relative == "." {
-			header.Name = "."
+			header.Name = name
 		}
 
 		if info.IsDir() {
@@ -269,15 +286,10 @@ func packOutput(writer io.Writer, source string) error {
 		_, err = io.Copy(tarWriter, contents)
 		return err
 	})
-	if err != nil {
-		return err
-	}
-
-	return tarWriter.Close()
 }
 
 // restoreOutputs restores the outputs saved under `key`, replacing each only once all of them are
-// unpacked.
+// unpacked. Several outputs are matched to the targets by path, whatever order they were saved in.
 func restoreOutputs(ctx context.Context, httpAddress string, key string, targets []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -302,30 +314,55 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 	}
 	defer zstdReader.Close()
 
-	temporaries := make([]string, 0, len(targets))
+	temporaries := make([]string, len(targets))
 	defer func() {
 		for _, temporary := range temporaries {
-			os.RemoveAll(temporary)
+			if temporary != "" {
+				os.RemoveAll(temporary)
+			}
 		}
 	}()
 
-	for _, target := range targets {
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
+	entries := &tarEntries{reader: tar.NewReader(zstdReader)}
 
-		tarReader := tar.NewReader(zstdReader)
-
-		temporary, err := unpackOutput(tarReader, filepath.Dir(target))
+	for range targets {
+		header, err := entries.Next()
 		if err != nil {
 			return err
 		}
 
-		temporaries = append(temporaries, temporary)
+		index, prefix := 0, ""
+		if len(targets) > 1 {
+			name := strings.TrimSuffix(header.Name, "/")
 
-		if _, err := tarReader.Next(); !errors.Is(err, io.EOF) {
-			return fmt.Errorf("%s is not a single output", target)
+			index = slices.IndexFunc(targets, func(target string) bool {
+				return outputName(target) == name
+			})
+			if index < 0 || temporaries[index] != "" {
+				return fmt.Errorf("%q is not one of the outputs", header.Name)
+			}
+
+			prefix = name + "/"
+		} else if path.Clean(header.Name) != "." {
+			return fmt.Errorf("%q is not the root of an output", header.Name)
 		}
+
+		if err := os.MkdirAll(filepath.Dir(targets[index]), 0o755); err != nil {
+			return err
+		}
+
+		temporaries[index], err = unpackOutput(entries, header, filepath.Dir(targets[index]), prefix)
+		if err != nil {
+			return err
+		}
+	}
+
+	if header, err := entries.Next(); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return err
+		}
+
+		return fmt.Errorf("%q is not one of the outputs", header.Name)
 	}
 
 	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
@@ -345,16 +382,33 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 	return nil
 }
 
-func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
-	header, err := tarReader.Next()
-	if err != nil {
-		return "", err
+// tarEntries reads the entries of a tar archive, and can take back the last one it read.
+type tarEntries struct {
+	reader *tar.Reader
+	header *tar.Header
+	unread bool
+}
+
+func (t *tarEntries) Next() (*tar.Header, error) {
+	if t.unread {
+		t.unread = false
+
+		return t.header, nil
 	}
 
-	if path.Clean(header.Name) != "." {
-		return "", fmt.Errorf("%q is not the root of an output", header.Name)
-	}
+	header, err := t.reader.Next()
+	t.header = header
 
+	return header, err
+}
+
+func (t *tarEntries) Unread() {
+	t.unread = true
+}
+
+// unpackOutput unpacks the output that starts at `header` into a temporary file or directory in
+// `dir`, and returns its path. The entries inside a directory are the ones named under `prefix`.
+func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix string) (string, error) {
 	switch header.Typeflag {
 	case tar.TypeDir:
 		temporary, err := os.MkdirTemp(dir, ".build-cache-*")
@@ -362,7 +416,7 @@ func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
 			return "", err
 		}
 
-		if err := unpackDirectory(tarReader, temporary, header); err != nil {
+		if err := unpackDirectory(entries, temporary, header, prefix); err != nil {
 			os.RemoveAll(temporary)
 			return "", err
 		}
@@ -375,7 +429,7 @@ func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
 			return "", err
 		}
 
-		err = writeFile(file, header, tarReader)
+		err = writeFile(file, header, entries.reader)
 		if err == nil {
 			err = os.Chtimes(file.Name(), header.ModTime, header.ModTime)
 		}
@@ -392,7 +446,7 @@ func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
 	}
 }
 
-func unpackDirectory(tarReader *tar.Reader, dir string, rootHeader *tar.Header) error {
+func unpackDirectory(entries *tarEntries, dir string, rootHeader *tar.Header, prefix string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -402,14 +456,20 @@ func unpackDirectory(tarReader *tar.Reader, dir string, rootHeader *tar.Header) 
 	directories := map[string]*tar.Header{".": rootHeader}
 
 	for {
-		header, err := tarReader.Next()
+		header, err := entries.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
 			return err
 		}
 
-		name := path.Clean(header.Name)
+		if !strings.HasPrefix(header.Name, prefix) {
+			entries.Unread()
+
+			break
+		}
+
+		name := path.Clean(strings.TrimPrefix(header.Name, prefix))
 
 		switch header.Typeflag {
 		case tar.TypeDir:
@@ -419,7 +479,7 @@ func unpackDirectory(tarReader *tar.Reader, dir string, rootHeader *tar.Header) 
 		case tar.TypeReg:
 			var file *os.File
 			if file, err = root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
-				err = writeFile(file, header, tarReader)
+				err = writeFile(file, header, entries.reader)
 			}
 
 			if err == nil {
