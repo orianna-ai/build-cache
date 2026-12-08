@@ -283,7 +283,8 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 }
 
 // restoreArtifact restores the outputs from the artifact saved under `key`, and replaces each only
-// once all of them are unpacked. An artifact that arrives whole and can't be unpacked is deleted.
+// once all of them are unpacked. An artifact that arrives whole and can't be read is deleted, but
+// not one whose outputs only couldn't be written to disk.
 func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -303,8 +304,11 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, output
 	}
 
 	err = unpackOutputs(response.Body, outputs)
-	if err == nil {
-		return nil
+
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	if err == nil || errors.As(err, &pathErr) || errors.As(err, &linkErr) {
+		return err
 	}
 
 	if _, downloadErr := io.Copy(io.Discard, response.Body); downloadErr == nil {
