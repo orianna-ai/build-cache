@@ -13,10 +13,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// bazelrcVersion is the first Bazel that reads the bazelrc named for it, over what the bazelrc for
-// every Bazel sets.
-const bazelrcVersion = "8.7.0"
-
 var setupBazelCmd = &cobra.Command{
 	Use:   "bazel",
 	Short: "Point Bazel's remote cache at the http cache, or its remote cache and remote downloader at the bazel cache",
@@ -40,34 +36,43 @@ func setupBazel(bazelAddress string, httpAddress string) (string, error) {
 		return "", err
 	}
 
-	bazelrcPath := filepath.Join(home, ".build-cache", "bazelrc")
-	versionBazelrcPath := bazelrcPath + "." + bazelrcVersion
+	path := filepath.Join(home, ".build-cache", "bazelrc")
 
-	bazelrc := fmt.Sprintf(`build --remote_cache=http://%s/bazel
-try-import-if-bazel-version >=%s %s
-`, httpAddress, bazelrcVersion, versionBazelrcPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
 
-	versionBazelrc := fmt.Sprintf(`common --remote_cache=grpc://%[1]s
+	bazelrc := fmt.Sprintf("build --remote_cache=http://%s/bazel\n", httpAddress)
+
+	for _, versioned := range []struct {
+		version string
+		bazelrc string
+	}{
+		{
+			version: "8.7.0",
+			bazelrc: fmt.Sprintf(`common --remote_cache=grpc://%[1]s
 build --remote_cache=grpc://%[1]s
 common --experimental_remote_downloader=grpc://%[1]s
 common --experimental_remote_downloader_local_fallback
 common --remote_local_fallback
 common --incompatible_remote_local_fallback_for_remote_cache
-`, bazelAddress)
+`, bazelAddress),
+		},
+	} {
+		versionedPath := path + "." + versioned.version
 
-	if err := os.MkdirAll(filepath.Dir(bazelrcPath), 0o755); err != nil {
+		if err := os.WriteFile(versionedPath, []byte(versioned.bazelrc), 0o644); err != nil {
+			return "", err
+		}
+
+		bazelrc += fmt.Sprintf("try-import-if-bazel-version >=%s %s\n", versioned.version, versionedPath)
+	}
+
+	if err := os.WriteFile(path, []byte(bazelrc), 0o644); err != nil {
 		return "", err
 	}
 
-	if err := os.WriteFile(versionBazelrcPath, []byte(versionBazelrc), 0o644); err != nil {
-		return "", err
-	}
-
-	if err := os.WriteFile(bazelrcPath, []byte(bazelrc), 0o644); err != nil {
-		return "", err
-	}
-
-	return "", importBazelrc(filepath.Join(home, ".bazelrc"), bazelrcPath)
+	return "", importBazelrc(filepath.Join(home, ".bazelrc"), path)
 }
 
 func importBazelrc(bazelrc string, path string) error {
