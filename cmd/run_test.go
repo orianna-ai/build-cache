@@ -550,7 +550,7 @@ func TestRunCachedResets(t *testing.T) {
 }
 
 // TestRunCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
-// own path, whatever order they are asked for in, and that a key that doesn't hold exactly the
+// own path, in whatever order they are asked for, and that a key that doesn't hold exactly the
 // outputs asked for restores none of them.
 func TestRunCachedSavesEachOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
@@ -624,9 +624,8 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 	}
 }
 
-// TestRunCachedReadsOutputsWithStandardTools checks that several outputs are saved as one tar
-// archive, each under a name of its own.
-func TestRunCachedReadsOutputsWithStandardTools(t *testing.T) {
+// TestPackOutputs checks that several outputs are packed into one tar archive, each under its path.
+func TestPackOutputs(t *testing.T) {
 	dir := t.TempDir()
 	outputs := []string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}
 

@@ -31,7 +31,7 @@ var (
 var runCmd = &cobra.Command{
 	Use:   "run --key KEY --output PATH [--output PATH...] -- COMMAND [ARG...]",
 	Short: "Restore a command's outputs from the cache, or run the command and save its outputs",
-	Long:  "Restore the files or directories at the output paths from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its outputs under the key. Outputs that can't be restored, or any outputs with --reset, are replaced once the command succeeds. A cache that can't be reached never fails the build: the command runs and its outputs just aren't saved. It exits with the command's status, or 0 if the outputs were restored.",
+	Long:  "Restore the files or directories at the output paths from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its outputs under the key. Outputs are restored to the paths they were saved from. Outputs that can't be restored, or any outputs with --reset, are replaced once the command succeeds. A cache that can't be reached never fails the build: the command runs and its outputs just aren't saved. It exits with the command's status, or 0 if the outputs were restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := runCached(cmd.Context(), httpAddress, runKey, runOutputs, runReset, args, cmd.ErrOrStderr())
@@ -164,8 +164,7 @@ func outputURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-// saveOutputs saves the outputs under `key` as one zstd-compressed tar archive, each under its path,
-// which is how a restore tells them apart.
+// saveOutputs saves the outputs under `key` as one zstd-compressed tar archive, each under its path.
 func saveOutputs(ctx context.Context, httpAddress string, key string, sources []string) error {
 	for _, source := range sources {
 		if _, err := os.Lstat(source); err != nil {
@@ -219,7 +218,7 @@ func packOutputs(writer io.Writer, sources []string) error {
 	return zstdWriter.Close()
 }
 
-// outputName is the name an output is saved under, which is its path.
+// outputName is the name an output has in the archive, which is its path.
 func outputName(output string) string {
 	return filepath.ToSlash(filepath.Clean(output))
 }
@@ -282,8 +281,8 @@ func packOutput(tarWriter *tar.Writer, source string, name string) error {
 	})
 }
 
-// restoreOutputs restores the outputs saved under `key`, replacing each only once all of them are
-// unpacked. They are matched to the targets by path, whatever order they were saved in.
+// restoreOutputs restores the outputs saved under `key` to the targets with the same paths, and
+// replaces each only once all of them are unpacked.
 func restoreOutputs(ctx context.Context, httpAddress string, key string, targets []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -369,7 +368,7 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 	return nil
 }
 
-// tarEntries reads the entries of a tar archive, and can take back the last one it read.
+// tarEntries reads a tar archive's entries, and can take back the last one so it is read again.
 type tarEntries struct {
 	reader *tar.Reader
 	header *tar.Header
@@ -393,8 +392,8 @@ func (t *tarEntries) Unread() {
 	t.unread = true
 }
 
-// unpackOutput unpacks the output that starts at `header` into a temporary file or directory in
-// `dir`, and returns its path. The entries inside a directory are the ones named under `prefix`.
+// unpackOutput unpacks the output whose first entry is `header` into a temporary file or directory
+// in `dir`, and returns its path. A directory's entries are the ones whose names start with `prefix`.
 func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix string) (string, error) {
 	switch header.Typeflag {
 	case tar.TypeDir:
