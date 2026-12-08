@@ -12,7 +12,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const httpAddress = "127.0.0.1:12321"
+const (
+	bazelAddress = "127.0.0.1:12322"
+	httpAddress  = "127.0.0.1:12321"
+)
 
 var llvmSocket = func() string {
 	home, err := os.UserHomeDir()

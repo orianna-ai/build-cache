@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/orianna-ai/build-cache/cache/bazel"
 	"github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/cache/llvm"
 	"github.com/orianna-ai/build-cache/store"
@@ -18,22 +19,39 @@ import (
 // Server serves a store to every build tool it has an address for, each in the protocol that tool
 // speaks.
 type Server struct {
-	httpCache    *http.Cache
-	httpListener net.Listener
-	llvmCache    *llvm.Cache
-	llvmListener net.Listener
-	logger       *slog.Logger
+	bazelCache    *bazel.Cache
+	bazelListener net.Listener
+	httpCache     *http.Cache
+	httpListener  net.Listener
+	llvmCache     *llvm.Cache
+	llvmListener  net.Listener
+	logger        *slog.Logger
 }
 
-// NewServer constructs a server for `store`, and listens on the HTTP address and LLVM socket in
-// `config` so that an address in use or a bad socket path fails before anything is served.
+// NewServer constructs a server for `store`, and listens on the Bazel address, HTTP address and
+// LLVM socket in `config` so that an address in use or a bad socket path fails before anything is
+// served.
 func NewServer(config Config, store store.Store) (*Server, error) {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	server := &Server{logger: logger}
 
+	if config.BazelAddress != "" {
+		listener, err := net.Listen("tcp", config.BazelAddress)
+		if err != nil {
+			return nil, err
+		}
+
+		server.bazelListener = listener
+		server.bazelCache = &bazel.Cache{
+			Logger: logger,
+			Store:  store,
+		}
+	}
+
 	if config.HTTPAddress != "" {
 		listener, err := net.Listen("tcp", config.HTTPAddress)
 		if err != nil {
+			server.close()
 			return nil, err
 		}
 
@@ -76,6 +94,14 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 func (s *Server) Serve(ctx context.Context) error {
 	group, ctx := errgroup.WithContext(ctx)
 
+	if s.bazelCache != nil {
+		s.logger.Info("serving bazel cache", slog.String("address", s.bazelListener.Addr().String()))
+
+		group.Go(func() error {
+			return s.bazelCache.Serve(ctx, s.bazelListener)
+		})
+	}
+
 	if s.httpCache != nil {
 		s.logger.Info("serving http cache", slog.String("address", s.httpListener.Addr().String()))
 
@@ -97,6 +123,10 @@ func (s *Server) Serve(ctx context.Context) error {
 
 // close closes the server's listeners, for a server that won't be served.
 func (s *Server) close() {
+	if s.bazelListener != nil {
+		s.bazelListener.Close()
+	}
+
 	if s.httpListener != nil {
 		s.httpListener.Close()
 	}

@@ -17,7 +17,7 @@ var (
 var readyCmd = &cobra.Command{
 	Use:   "ready",
 	Short: "Check whether build tools can reach the server",
-	Long:  "Check whether the http cache on 127.0.0.1:12321 and the llvm cache on ~/.build-cache/llvm.sock accept connections, and fail if they don't. With --wait, wait until they do, such as after starting serve in the background, and fail if they don't within --timeout.",
+	Long:  "Check whether the http cache on 127.0.0.1:12321, the bazel cache on 127.0.0.1:12322 and the llvm cache on ~/.build-cache/llvm.sock accept connections, and fail if they don't. With --wait, wait until they do, such as after starting serve in the background, and fail if they don't within --timeout.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		deadline := time.Now()
@@ -26,6 +26,10 @@ var readyCmd = &cobra.Command{
 		}
 
 		if err := ready(cmd.Context(), "tcp", httpAddress, deadline); err != nil {
+			return err
+		}
+
+		if err := ready(cmd.Context(), "tcp", bazelAddress, deadline); err != nil {
 			return err
 		}
 

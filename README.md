@@ -29,6 +29,9 @@ eval "$(build-cache setup turbo)"
 eval "$(build-cache setup xcode)"
 ```
 
+Where `bazel --version` is 8.6 or later, `setup bazel` also shares the files Bazel downloads for
+external repositories, which it otherwise keeps in its repository cache.
+
 Serve the build cache while you build:
 
 ```sh
