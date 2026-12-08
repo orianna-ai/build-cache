@@ -8,7 +8,8 @@ import (
 )
 
 // TestSetupSccache checks that the config lands in `~/.build-cache`, points sccache's WebDAV cache
-// at the HTTP cache, and turns off the directory requests the HTTP cache doesn't answer. It then
+// at the HTTP cache, and sets only what every sccache release reads, since sccache refuses a config
+// with a setting it doesn't know and Cargo then fails to compile anything. It then
 // runs the printed shell code and checks that sccache's config is exported as that file, that
 // Cargo's compiler wrapper is exported only where sccache is on `PATH`, that a variable that's
 // already set is left as it is, and that a shell that exits on the first failure runs the code
@@ -31,7 +32,7 @@ func TestSetupSccache(t *testing.T) {
 
 	want := `[cache.webdav]
 endpoint = "http://127.0.0.1:12321/sccache"
-disable_create_dir = true
+key_prefix = ""
 `
 
 	if string(got) != want {

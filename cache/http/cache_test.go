@@ -14,7 +14,8 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestCache runs the requests a ccache, Gradle or Turborepo build makes, in order, against one cache.
+// TestCache runs the requests a ccache, Gradle, sccache or Turborepo build makes, in order, against
+// one cache.
 func TestCache(t *testing.T) {
 	server := httptest.NewServer(&Cache{
 		Logger: slog.New(slog.DiscardHandler),
@@ -41,6 +42,26 @@ func TestCache(t *testing.T) {
 		{name: "delete", method: http.MethodDelete, path: "/cache/ab/cdef", wantStatus: http.StatusOK},
 		{name: "deleted", method: http.MethodGet, path: "/cache/ab/cdef", wantStatus: http.StatusNotFound},
 		{name: "post", method: http.MethodPost, path: "/cache/ab/cdef", wantStatus: http.StatusMethodNotAllowed},
+		{name: "sccache mkcol", method: "MKCOL", path: "/sccache/a/b/", wantStatus: http.StatusCreated},
+		{
+			name:       "sccache propfind directory",
+			method:     "PROPFIND",
+			path:       "/sccache/a/b/",
+			wantStatus: http.StatusMultiStatus,
+			wantBody:   "<D:href>/sccache/a/b/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype><D:getlastmodified>",
+		},
+		{name: "sccache propfind miss", method: "PROPFIND", path: "/sccache/a/b/cdef", wantStatus: http.StatusNotFound},
+		{name: "sccache put", method: http.MethodPut, path: "/sccache/a/b/cdef", body: strings.NewReader("hello"), wantStatus: http.StatusOK},
+		{
+			name:       "sccache propfind entry",
+			method:     "PROPFIND",
+			path:       "/sccache/a/b/cdef",
+			wantStatus: http.StatusMultiStatus,
+			wantBody:   "<D:href>/sccache/a/b/cdef</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>5</D:getcontentlength><D:getlastmodified>",
+		},
+		{name: "sccache hit", method: http.MethodGet, path: "/sccache/a/b/cdef", wantStatus: http.StatusOK, wantBody: "hello"},
+		{name: "other mkcol", method: "MKCOL", path: "/cache/ab/", wantStatus: http.StatusMethodNotAllowed},
+		{name: "other propfind", method: "PROPFIND", path: "/cache/ab/", wantStatus: http.StatusMethodNotAllowed},
 		{name: "turborepo status", method: http.MethodGet, path: "/turbo/v8/artifacts/status", wantStatus: http.StatusOK, wantBody: `{"status":"enabled"}`},
 		{name: "other status", method: http.MethodGet, path: "/gradle/v8/artifacts/status", wantStatus: http.StatusNotFound},
 	}
@@ -67,7 +88,7 @@ func TestCache(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if test.wantBody != "" && string(body) != test.wantBody {
+			if test.wantBody != "" && !strings.Contains(string(body), test.wantBody) {
 				t.Fatalf("got body %q, want %q", body, test.wantBody)
 			}
 		})
