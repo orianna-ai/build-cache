@@ -720,8 +720,7 @@ func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, e
 	}{io.LimitReader(body, 1), body}, size, nil
 }
 
-// TestRunCachedKeepsOutputItCantDownload checks that a failed download doesn't delete or replace the
-// output, whether the build then fails or succeeds.
+// TestRunCachedKeepsOutputItCantDownload checks that a failed download leaves the output saved.
 func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
