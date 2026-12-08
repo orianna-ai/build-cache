@@ -104,7 +104,6 @@ func runCached(
 	return nil
 }
 
-// checkOutputs checks that no output is inside another, since restoring one would replace the other.
 func checkOutputs(outputs []string) error {
 	for i, output := range outputs {
 		for _, other := range outputs[i+1:] {
@@ -123,7 +122,6 @@ func checkOutputs(outputs []string) error {
 	return nil
 }
 
-// deleteArtifact deletes the artifact saved under `key`.
 func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -143,7 +141,6 @@ func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
 	return nil
 }
 
-// artifactExists reports whether an artifact is saved under `key`.
 func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	request, err := http.NewRequestWithContext(ctx, http.MethodHead, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -159,12 +156,10 @@ func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	return response.StatusCode == http.StatusOK
 }
 
-// artifactURL is where the http cache keeps the artifact saved under `key`.
 func artifactURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-// saveArtifact saves the outputs under `key` as one zstd-compressed tar archive.
 func saveArtifact(ctx context.Context, httpAddress string, key string, outputs []string) error {
 	for _, output := range outputs {
 		if _, err := os.Lstat(output); err != nil {
@@ -218,7 +213,6 @@ func packOutputs(writer io.Writer, outputs []string) error {
 	return zstdWriter.Close()
 }
 
-// outputName is the name an output has in the archive, which is its path.
 func outputName(output string) string {
 	return filepath.ToSlash(filepath.Clean(output))
 }
@@ -281,10 +275,7 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 	})
 }
 
-// restoreArtifact restores the outputs from the artifact saved under `key`, and replaces each only
-// once all of them are unpacked. It reports the artifact as corrupt if it arrived whole and still
-// couldn't be unpacked.
-func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) (bool, error) {
+func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) (corrupt bool, err error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)
 	if err != nil {
 		return false, err
@@ -312,7 +303,6 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, output
 	return downloadErr == nil, err
 }
 
-// unpackOutputs unpacks an artifact from `reader` to `outputs`.
 func unpackOutputs(reader io.Reader, outputs []string) error {
 	zstdReader, err := zstd.NewReader(reader)
 	if err != nil {
@@ -320,11 +310,11 @@ func unpackOutputs(reader io.Reader, outputs []string) error {
 	}
 	defer zstdReader.Close()
 
-	temporaries := make([]string, len(outputs))
+	unpacked := make([]string, len(outputs))
 	defer func() {
-		for _, temporary := range temporaries {
-			if temporary != "" {
-				os.RemoveAll(temporary)
+		for _, path := range unpacked {
+			if path != "" {
+				os.RemoveAll(path)
 			}
 		}
 	}()
@@ -342,7 +332,7 @@ func unpackOutputs(reader io.Reader, outputs []string) error {
 		index := slices.IndexFunc(outputs, func(output string) bool {
 			return outputName(output) == name
 		})
-		if index < 0 || temporaries[index] != "" {
+		if index < 0 || unpacked[index] != "" {
 			return fmt.Errorf("%q is not one of the outputs", header.Name)
 		}
 
@@ -350,7 +340,7 @@ func unpackOutputs(reader io.Reader, outputs []string) error {
 			return err
 		}
 
-		temporaries[index], err = unpackOutput(entries, header, filepath.Dir(outputs[index]), strings.TrimSuffix(name, "/")+"/")
+		unpacked[index], err = unpackOutput(entries, header, filepath.Dir(outputs[index]), strings.TrimSuffix(name, "/")+"/")
 		if err != nil {
 			return err
 		}
@@ -373,7 +363,7 @@ func unpackOutputs(reader io.Reader, outputs []string) error {
 			return err
 		}
 
-		if err := os.Rename(temporaries[i], output); err != nil {
+		if err := os.Rename(unpacked[i], output); err != nil {
 			return err
 		}
 	}
@@ -405,8 +395,6 @@ func (t *tarEntries) Unread() {
 	t.unread = true
 }
 
-// unpackOutput unpacks the output whose first entry is `header` into a temporary file or directory
-// in `dir`, and returns its path. A directory's entries are the ones named under `prefix`.
 func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix string) (string, error) {
 	switch header.Typeflag {
 	case tar.TypeDir:
