@@ -14,15 +14,15 @@ type handler func(writer http.ResponseWriter, request *http.Request) error
 // request to `next`.
 type override func(cache *Cache, next handler) handler
 
-// overrides is everything the cache does for one tool that it doesn't do for the others.
+// overrides holds one override per tool: everything the cache does for it and not for the others.
 var overrides = []override{
-	nxStored,
-	turboStatus,
+	nxOverride,
+	turboOverride,
 }
 
-// nxStored answers a write the store fails as stored. Nx fails a task on an error, where every
+// nxOverride answers a write the store fails as stored. Nx fails a task on an error, where every
 // other tool builds on without the cache.
-func nxStored(cache *Cache, next handler) handler {
+func nxOverride(cache *Cache, next handler) handler {
 	return func(writer http.ResponseWriter, request *http.Request) error {
 		if request.Method != http.MethodPut || !strings.HasPrefix(path.Clean("/"+request.URL.Path), "/nx/") {
 			return next(writer, request)
@@ -36,9 +36,9 @@ func nxStored(cache *Cache, next handler) handler {
 	}
 }
 
-// turboStatus reports remote caching as enabled to Turborepo's status check, under the path
+// turboOverride reports remote caching as enabled to Turborepo's status check, under the path
 // `setup turbo` points it at. Turborepo otherwise warns that remote caching is unavailable.
-func turboStatus(_ *Cache, next handler) handler {
+func turboOverride(_ *Cache, next handler) handler {
 	return func(writer http.ResponseWriter, request *http.Request) error {
 		if request.Method != http.MethodGet || request.URL.Path != "/turbo/v8/artifacts/status" {
 			return next(writer, request)
