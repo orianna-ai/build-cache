@@ -95,13 +95,11 @@ func importBazelrc(bazelrc string, path string) error {
 	return err
 }
 
-// bazelVersionTimeout is how long `bazel --version` gets to answer. It answers at once when Bazel
-// is installed, but Bazelisk downloads a Bazel it doesn't have yet first.
+// bazelVersionTimeout bounds `bazel --version`, since Bazelisk first downloads a Bazel it doesn't
+// have yet.
 const bazelVersionTimeout = 10 * time.Second
 
-// bazelVersion returns the version `bazel --version` reports in the working directory, which is
-// where Bazelisk looks for the version to run, or "" if it can't be asked or doesn't answer in
-// time.
+// bazelVersion returns "" if Bazel can't be asked or doesn't answer in time.
 func bazelVersion(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, bazelVersionTimeout)
 	defer cancel()
@@ -111,7 +109,6 @@ func bazelVersion(ctx context.Context) string {
 		return ""
 	}
 
-	// The output is `bazel 8.9.0`.
 	fields := strings.Fields(string(output))
 	if len(fields) != 2 || fields[0] != "bazel" {
 		return ""
@@ -120,9 +117,8 @@ func bazelVersion(ctx context.Context) string {
 	return fields[1]
 }
 
-// supportsRemoteDownloader reports whether `version` is a Bazel that builds without a warning when
-// its gRPC cache can't be reached, which is 8.6 or later. A version that isn't `major.minor`
-// followed by anything, such as one that's missing, isn't known to be.
+// supportsRemoteDownloader reports whether `version` is 8.6 or later, the first Bazel that only
+// warns when its gRPC cache can't be reached.
 func supportsRemoteDownloader(version string) bool {
 	parts := strings.SplitN(version, ".", 3)
 	if len(parts) < 2 {

@@ -31,51 +31,31 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// maximumMessageSize is the largest message the cache sends or takes in one piece, which is gRPC's
-// own default limit.
+// maximumMessageSize is gRPC's own default limit.
 const maximumMessageSize = 4 * 1024 * 1024
 
 // minimumChunkSize is the size Buildbarn splits a blob into chunks from: a blob of up to twice this
-// is stored as one entry, and a larger one as chunks of between this and twice this, with a list of
-// them. Chunks are small enough to send in one message, and large enough that a download of a few
-// hundred megabytes is a few hundred entries.
+// is stored as one entry, and a larger one as chunks of between this and twice this.
 const minimumChunkSize = 1024 * 1024
 
-// maximumChunkCount is how many chunks a blob can have, which makes the largest blob about 100 GB.
+// maximumChunkCount makes the largest blob about 100 GB.
 const maximumChunkCount = 100_000
 
-// Cache is a Bazel remote cache and remote downloader, which Bazel talks to over gRPC. It's the
-// part of the Remote Execution API a cache needs (`Capabilities`, `ActionCache`,
-// `ContentAddressableStorage` and `ByteStream`) and the Remote Asset API's `Fetch`, which Bazel
-// downloads the files of external repositories through. A download that's been made before is
-// answered from the store without a request to where the file is published, so the files Bazel
-// would keep in its repository cache are shared the way action outputs are. A download Bazel has
-// no checksum for is made every time, because Bazel asks for that.
-//
-// Bazel only uses a remote downloader with a gRPC cache, and reads what it fetched from that cache,
-// which is why the HTTP cache can't serve downloads.
-//
-// The services are Buildbarn's, from `bb-storage` and `bb-remote-asset`, reading and writing the
-// store through `blobAccess`.
+// Cache is a Bazel remote cache and remote downloader over gRPC, built from Buildbarn's services.
+// Bazel only uses a remote downloader with a gRPC cache, which is why the HTTP cache can't serve
+// downloads. A download with a checksum is made once, then answered from the store.
 type Cache struct {
-	// Client downloads the files Bazel asks for that aren't in the store. The default is
-	// `http.DefaultClient`.
+	// Client defaults to `http.DefaultClient`.
 	Client *http.Client
 
-	// Logger logs requests that fail for any reason other than a miss.
 	Logger *slog.Logger
 
-	// Store is where the cache keeps its entries, each named for its SHA-256 hash: action results
-	// under `bazel/actions/`, chunks of blobs under `bazel/chunks/`, the lists of a large blob's
-	// chunks under `bazel/mappings/`, and what each download fetched under `bazel/assets/`. Chunks
-	// are stored compressed, so none of it is what the HTTP cache keeps for `/bazel`.
+	// Store keeps entries under `bazel/`, apart from what the HTTP cache keeps for `/bazel`.
 	Store store.Store
 }
 
 // Serve answers gRPC requests on `listener` until `ctx` is done, then waits for the requests in
-// flight to finish. A request whose handler panics fails, and is logged with its stack, rather than
-// crashing the server, which gRPC doesn't prevent. Requests that succeed or miss are logged at the
-// debug level.
+// flight to finish.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	logger := logging.LoggerFunc(func(ctx context.Context, level logging.Level, msg string, fields ...any) {
 		c.Logger.Log(ctx, slog.Level(level), msg, fields...)
@@ -151,8 +131,6 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		client = http.DefaultClient
 	}
 
-	// Bazel fails a build that asks for compression from a cache that doesn't offer it, so blobs are
-	// sent and taken as they are or compressed with zstd.
 	compression := zstd.NewUnboundedPool(
 		[]klauspost.EOption{klauspost.WithEncoderConcurrency(1)},
 		[]klauspost.DOption{klauspost.WithDecoderConcurrency(1)},

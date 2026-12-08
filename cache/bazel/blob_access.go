@@ -21,32 +21,25 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// findMissingConcurrency is how many entries of one `FindMissing` are looked up in the store at a
-// time. Bazel asks about the outputs of many actions in one request.
+// findMissingConcurrency is how many entries of one `FindMissing` are looked up at a time.
 const findMissingConcurrency = 32
 
 // blobAccess is a `store.Store` as Buildbarn's `BlobAccess`, the storage its gRPC servers read and
-// write. There's one for each kind of entry the servers keep, which differ in where an entry is
-// stored and how it's encoded. Every entry is small enough to hold in memory: Buildbarn splits a
-// large blob into chunks, and stores the list of them as an entry of its own.
+// write. Every entry is small enough to hold in memory, because Buildbarn splits a large blob into
+// chunks.
 type blobAccess[T any] struct {
 	blobstore.NonPrefetchingBlobAccess
 
 	store  store.Store
 	logger *slog.Logger
 
-	// prefix is where the store keeps this kind of entry, each named for its hash.
 	prefix string
 
-	// coder turns an entry into the bytes that are stored and back, and checks what's read.
 	coder coder.Coder[T, []byte]
 
-	// capabilities is what this part of the cache tells Bazel it can do.
 	capabilities *executionv2.CacheCapabilities
 }
 
-// GetCapabilities answers with this part of the cache's capabilities, which Buildbarn merges with
-// the other parts'.
 func (b *blobAccess[T]) GetCapabilities(
 	ctx context.Context,
 	instanceName digest.InstanceName,
@@ -58,9 +51,8 @@ func (b *blobAccess[T]) GetCapabilities(
 	}, nil
 }
 
-// Get reads the entry named by `digest`. An entry the store fails to read is a miss, so the build
-// does the work rather than fail. An entry that isn't what its name says is deleted, so it's
-// stored again, and is a miss too.
+// Get treats an entry the store fails to read as a miss, so the build does the work rather than
+// fail, and deletes one that isn't what its name says.
 func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error) {
 	var none T
 
@@ -92,7 +84,6 @@ func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error
 	return value, nil
 }
 
-// Put stores `value` as the entry named by `digest`.
 func (b *blobAccess[T]) Put(ctx context.Context, digest digest.Digest, value T) error {
 	key, err := b.key(digest)
 	if err != nil {
@@ -111,8 +102,7 @@ func (b *blobAccess[T]) Put(ctx context.Context, digest digest.Digest, value T) 
 	return nil
 }
 
-// FindMissing answers with the entries that aren't stored, so that Bazel uploads them. An entry the
-// store fails to look up is answered as missing.
+// FindMissing answers an entry the store fails to look up as missing.
 func (b *blobAccess[T]) FindMissing(ctx context.Context, digests digest.Set) (digest.Set, error) {
 	var mutex sync.Mutex
 
@@ -150,8 +140,7 @@ func (b *blobAccess[T]) FindMissing(ctx context.Context, digests digest.Set) (di
 	return missing.Build(), nil
 }
 
-// key is where the store keeps the entry named by `digest`, which must be a SHA-256 digest: it's
-// the only kind the cache tells Bazel it takes.
+// key only takes a SHA-256 digest, the one kind the cache tells Bazel it takes.
 func (b *blobAccess[T]) key(digest digest.Digest) (string, error) {
 	if digest.GetDigestFunction().GetEnumValue() != executionv2.DigestFunction_SHA256 {
 		return "", status.Errorf(codes.InvalidArgument, "%s is not a SHA-256 digest", digest)
@@ -160,7 +149,6 @@ func (b *blobAccess[T]) key(digest digest.Digest) (string, error) {
 	return b.prefix + digest.GetHashString(), nil
 }
 
-// read reads the whole entry at `key`.
 func (b *blobAccess[T]) read(ctx context.Context, key string) ([]byte, error) {
 	body, _, err := b.store.Get(ctx, key)
 	if err != nil {
