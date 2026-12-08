@@ -21,18 +21,18 @@ import (
 )
 
 var (
-	runKey    string
-	runOutput string
-	runReset  bool
+	runKey     string
+	runOutputs []string
+	runReset   bool
 )
 
 var runCmd = &cobra.Command{
-	Use:   "run --key KEY --output PATH -- COMMAND [ARG...]",
-	Short: "Restore a command's output from the cache, or run the command and save its output",
-	Long:  "Restore the file or directory at the output path from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its output under the key. An output that can't be restored, or any output with --reset, is replaced once the command succeeds. A cache that can't be reached never fails the build: the command runs and its output just isn't saved. It exits with the command's status, or 0 if the output was restored.",
+	Use:   "run --key KEY --output PATH [--output PATH...] -- COMMAND [ARG...]",
+	Short: "Restore a command's outputs from the cache, or run the command and save its outputs",
+	Long:  "Restore the files or directories at the output paths from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its outputs under the key. Outputs that can't be restored, or any outputs with --reset, are replaced once the command succeeds. A cache that can't be reached never fails the build: the command runs and its outputs just aren't saved. It exits with the command's status, or 0 if the outputs were restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		err := runCached(cmd.Context(), httpAddress, runKey, runOutput, runReset, args, cmd.ErrOrStderr())
+		err := runCached(cmd.Context(), httpAddress, runKey, runOutputs, runReset, args, cmd.ErrOrStderr())
 
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -46,9 +46,9 @@ var runCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(runCmd)
 
-	runCmd.Flags().StringVar(&runKey, "key", "", "key the output is saved under")
-	runCmd.Flags().StringVar(&runOutput, "output", "", "file or directory the command outputs")
-	runCmd.Flags().BoolVar(&runReset, "reset", false, "run the command and replace the output saved under the key")
+	runCmd.Flags().StringVar(&runKey, "key", "", "key the outputs are saved under")
+	runCmd.Flags().StringArrayVar(&runOutputs, "output", nil, "file or directory the command outputs, repeated for each one")
+	runCmd.Flags().BoolVar(&runReset, "reset", false, "run the command and replace the outputs saved under the key")
 
 	cobra.CheckErr(runCmd.MarkFlagRequired("key"))
 	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
@@ -58,14 +58,18 @@ func runCached(
 	ctx context.Context,
 	httpAddress string,
 	key string,
-	output string,
+	outputs []string,
 	reset bool,
 	command []string,
 	stderr io.Writer,
 ) error {
+	if err := checkOutputs(outputs); err != nil {
+		return err
+	}
+
 	restoreErr := store.ErrNotFound
 	if !reset {
-		restoreErr = restoreOutput(ctx, httpAddress, key, output)
+		restoreErr = restoreOutputs(ctx, httpAddress, key, outputs)
 	}
 
 	if restoreErr == nil {
@@ -93,8 +97,27 @@ func runCached(
 		}
 	}
 
-	if err := saveOutput(ctx, httpAddress, key, output); err != nil {
+	if err := saveOutputs(ctx, httpAddress, key, outputs); err != nil {
 		fmt.Fprintf(stderr, "build-cache: failed to save %s: %v\n", key, err)
+	}
+
+	return nil
+}
+
+// checkOutputs checks that no output is inside another, since restoring one would replace the other.
+func checkOutputs(outputs []string) error {
+	for i, output := range outputs {
+		for _, other := range outputs[i+1:] {
+			relative, err := filepath.Rel(filepath.Clean(output), filepath.Clean(other))
+			if err == nil && (relative == "." || filepath.IsLocal(relative)) {
+				return fmt.Errorf("%s and %s overlap", output, other)
+			}
+
+			relative, err = filepath.Rel(filepath.Clean(other), filepath.Clean(output))
+			if err == nil && filepath.IsLocal(relative) {
+				return fmt.Errorf("%s and %s overlap", output, other)
+			}
+		}
 	}
 
 	return nil
@@ -139,16 +162,20 @@ func outputURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-func saveOutput(ctx context.Context, httpAddress string, key string, source string) error {
-	if _, err := os.Lstat(source); err != nil {
-		return err
+// saveOutputs saves the outputs under `key`, each as a tar archive in one zstd stream, so a single
+// output is saved as one archive.
+func saveOutputs(ctx context.Context, httpAddress string, key string, sources []string) error {
+	for _, source := range sources {
+		if _, err := os.Lstat(source); err != nil {
+			return err
+		}
 	}
 
 	reader, writer := io.Pipe()
 	defer reader.Close()
 
 	go func() {
-		writer.CloseWithError(packOutput(writer, source))
+		writer.CloseWithError(packOutputs(writer, sources))
 	}()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPut, outputURL(httpAddress, key), reader)
@@ -169,15 +196,25 @@ func saveOutput(ctx context.Context, httpAddress string, key string, source stri
 	return nil
 }
 
-func packOutput(writer io.Writer, source string) error {
+func packOutputs(writer io.Writer, sources []string) error {
 	zstdWriter, err := zstd.NewWriter(writer, zstd.WithEncoderLevel(zstd.SpeedFastest))
 	if err != nil {
 		return err
 	}
 
-	tarWriter := tar.NewWriter(zstdWriter)
+	for _, source := range sources {
+		if err := packOutput(zstdWriter, source); err != nil {
+			return err
+		}
+	}
 
-	err = filepath.WalkDir(source, func(file string, entry fs.DirEntry, err error) error {
+	return zstdWriter.Close()
+}
+
+func packOutput(writer io.Writer, source string) error {
+	tarWriter := tar.NewWriter(writer)
+
+	err := filepath.WalkDir(source, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -236,14 +273,12 @@ func packOutput(writer io.Writer, source string) error {
 		return err
 	}
 
-	if err := tarWriter.Close(); err != nil {
-		return err
-	}
-
-	return zstdWriter.Close()
+	return tarWriter.Close()
 }
 
-func restoreOutput(ctx context.Context, httpAddress string, key string, target string) error {
+// restoreOutputs restores the outputs saved under `key`, replacing each only once all of them are
+// unpacked.
+func restoreOutputs(ctx context.Context, httpAddress string, key string, targets []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
 		return err
@@ -267,25 +302,47 @@ func restoreOutput(ctx context.Context, httpAddress string, key string, target s
 	}
 	defer zstdReader.Close()
 
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
-	}
+	temporaries := make([]string, 0, len(targets))
+	defer func() {
+		for _, temporary := range temporaries {
+			os.RemoveAll(temporary)
+		}
+	}()
 
-	temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
-	if err != nil {
-		return err
+	for _, target := range targets {
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+
+		tarReader := tar.NewReader(zstdReader)
+
+		temporary, err := unpackOutput(tarReader, filepath.Dir(target))
+		if err != nil {
+			return err
+		}
+
+		temporaries = append(temporaries, temporary)
+
+		if _, err := tarReader.Next(); !errors.Is(err, io.EOF) {
+			return fmt.Errorf("%s is not a single output", target)
+		}
 	}
-	defer os.RemoveAll(temporary)
 
 	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
 		return err
 	}
 
-	if err := os.RemoveAll(target); err != nil {
-		return err
+	for i, target := range targets {
+		if err := os.RemoveAll(target); err != nil {
+			return err
+		}
+
+		if err := os.Rename(temporaries[i], target); err != nil {
+			return err
+		}
 	}
 
-	return os.Rename(temporary, target)
+	return nil
 }
 
 func unpackOutput(tarReader *tar.Reader, dir string) (string, error) {
