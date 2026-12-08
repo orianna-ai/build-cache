@@ -63,6 +63,10 @@ func runCached(
 	command []string,
 	stderr io.Writer,
 ) error {
+	if err := checkOutputs(outputs); err != nil {
+		return err
+	}
+
 	restoreErr := store.ErrNotFound
 	if !reset {
 		restoreErr = restoreOutputs(ctx, httpAddress, key, outputs)
@@ -95,6 +99,25 @@ func runCached(
 
 	if err := saveOutputs(ctx, httpAddress, key, outputs); err != nil {
 		fmt.Fprintf(stderr, "build-cache: failed to save %s: %v\n", key, err)
+	}
+
+	return nil
+}
+
+// checkOutputs checks that no output is inside another, since restoring one would replace the other.
+func checkOutputs(outputs []string) error {
+	for i, output := range outputs {
+		for _, other := range outputs[i+1:] {
+			relative, err := filepath.Rel(filepath.Clean(output), filepath.Clean(other))
+			if err == nil && (relative == "." || filepath.IsLocal(relative)) {
+				return fmt.Errorf("%s and %s overlap", output, other)
+			}
+
+			relative, err = filepath.Rel(filepath.Clean(other), filepath.Clean(output))
+			if err == nil && filepath.IsLocal(relative) {
+				return fmt.Errorf("%s and %s overlap", output, other)
+			}
+		}
 	}
 
 	return nil
@@ -291,12 +314,18 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 			return err
 		}
 
-		temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
+		tarReader := tar.NewReader(zstdReader)
+
+		temporary, err := unpackOutput(tarReader, filepath.Dir(target))
 		if err != nil {
 			return err
 		}
 
 		temporaries = append(temporaries, temporary)
+
+		if _, err := tarReader.Next(); !errors.Is(err, io.EOF) {
+			return fmt.Errorf("%s is not a single output", target)
+		}
 	}
 
 	if _, err := io.Copy(io.Discard, zstdReader); err != nil {

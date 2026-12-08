@@ -610,6 +610,73 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 	}
 }
 
+// TestRunCachedRestoresFilesBeforeOtherOutputs checks that a file saved before other outputs, even
+// one that fills its last tar block, leaves the next output readable.
+func TestRunCachedRestoresFilesBeforeOtherOutputs(t *testing.T) {
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: slog.New(slog.DiscardHandler),
+		Store:  memory.NewStore(memory.Config{}),
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+	block := strings.Repeat("x", 512)
+
+	for _, contents := range []string{"short\n", block} {
+		outputs := []string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}
+
+		for _, output := range outputs {
+			if err := os.WriteFile(output, []byte(contents), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := saveOutputs(ctx, address, contents, outputs); err != nil {
+			t.Fatal(err)
+		}
+
+		restored := []string{filepath.Join(dir, "restored", "first"), filepath.Join(dir, "restored", "second")}
+		if err := restoreOutputs(ctx, address, contents, restored); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, file := range restored {
+			if data, _ := os.ReadFile(file); string(data) != contents {
+				t.Fatalf("got %s %q, want %q", file, data, contents)
+			}
+		}
+	}
+}
+
+// TestRunCachedRejectsNestedOutputs checks that outputs inside one another are rejected before the
+// command runs, since restoring one would replace the other.
+func TestRunCachedRejectsNestedOutputs(t *testing.T) {
+	dir := t.TempDir()
+	ran := filepath.Join(dir, "ran")
+
+	for _, outputs := range [][]string{
+		{filepath.Join(dir, "workspace"), filepath.Join(dir, "workspace", "sub")},
+		{filepath.Join(dir, "workspace", "sub"), filepath.Join(dir, "workspace")},
+		{filepath.Join(dir, "workspace"), filepath.Join(dir, "workspace") + "/"},
+	} {
+		err := runCached(context.Background(), "127.0.0.1:1", "key", outputs, false, []string{"touch", ran}, io.Discard)
+		if err == nil {
+			t.Fatalf("ran with outputs %q", outputs)
+		}
+	}
+
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("ran the command")
+	}
+
+	siblings := []string{filepath.Join(dir, "workspace"), filepath.Join(dir, "workspace-old")}
+	if err := checkOutputs(siblings); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // cutStore cuts every body off after its first byte.
 type cutStore struct {
 	store.Store
