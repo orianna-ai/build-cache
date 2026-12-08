@@ -757,3 +757,38 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 		t.Fatalf("got %v and %d puts, want the output kept", err, cutSaved.puts)
 	}
 }
+
+// TestRestoreOutputKeepsOutputItCantWrite checks that outputs that can't be written to disk stay
+// saved.
+func TestRestoreOutputKeepsOutputItCantWrite(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	output := filepath.Join(dir, "parent", "out")
+
+	saved := memory.NewStore(memory.Config{})
+	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+
+	build := []string{"sh", "-c", `mkdir -p "$(dirname "$0")" && echo built > "$0"`, output}
+	if err := runCached(ctx, address, "key", []string{output}, false, build, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.RemoveAll(filepath.Dir(output)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Dir(output), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := restoreOutputs(ctx, address, "key", []string{output}); err == nil {
+		t.Fatal("got no error restoring under a path that isn't a directory")
+	}
+
+	if _, err := saved.Stat(ctx, "http/run/key"); err != nil {
+		t.Fatalf("got %v, want the output kept", err)
+	}
+}

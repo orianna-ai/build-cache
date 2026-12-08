@@ -283,8 +283,8 @@ func packOutput(tarWriter *tar.Writer, source string, name string) error {
 }
 
 // restoreOutputs restores the outputs saved under `key` to the targets with the same paths, and
-// replaces each only once all of them are unpacked. Outputs that arrive whole and can't be unpacked
-// are deleted.
+// replaces each only once all of them are unpacked. Outputs that arrive whole and can't be read
+// are deleted, but not ones that only couldn't be written to disk.
 func restoreOutputs(ctx context.Context, httpAddress string, key string, targets []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -304,8 +304,11 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 	}
 
 	err = unpackOutputs(response.Body, targets)
-	if err == nil {
-		return nil
+
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	if err == nil || errors.As(err, &pathErr) || errors.As(err, &linkErr) {
+		return err
 	}
 
 	if _, downloadErr := io.Copy(io.Discard, response.Body); downloadErr == nil {
