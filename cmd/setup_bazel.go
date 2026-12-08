@@ -36,14 +36,14 @@ func setupBazel(bazelAddress string, httpAddress string) (string, error) {
 		return "", err
 	}
 
-	path := filepath.Join(home, ".build-cache", "bazelrc")
-	grpcPath := path + ".grpc"
+	httpBazelrcPath := filepath.Join(home, ".build-cache", "bazelrc")
+	grpcBazelrcPath := httpBazelrcPath + ".grpc"
 
-	bazelrc := fmt.Sprintf(`build --remote_cache=http://%s/bazel
+	httpBazelrc := fmt.Sprintf(`build --remote_cache=http://%s/bazel
 try-import-if-bazel-version >=8.7.0 %s
-`, httpAddress, grpcPath)
+`, httpAddress, grpcBazelrcPath)
 
-	grpc := fmt.Sprintf(`common --remote_cache=grpc://%[1]s
+	grpcBazelrc := fmt.Sprintf(`common --remote_cache=grpc://%[1]s
 build --remote_cache=grpc://%[1]s
 common --experimental_remote_downloader=grpc://%[1]s
 common --experimental_remote_downloader_local_fallback
@@ -51,19 +51,19 @@ common --remote_local_fallback
 common --incompatible_remote_local_fallback_for_remote_cache
 `, bazelAddress)
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(httpBazelrcPath), 0o755); err != nil {
 		return "", err
 	}
 
-	if err := os.WriteFile(grpcPath, []byte(grpc), 0o644); err != nil {
+	if err := os.WriteFile(grpcBazelrcPath, []byte(grpcBazelrc), 0o644); err != nil {
 		return "", err
 	}
 
-	if err := os.WriteFile(path, []byte(bazelrc), 0o644); err != nil {
+	if err := os.WriteFile(httpBazelrcPath, []byte(httpBazelrc), 0o644); err != nil {
 		return "", err
 	}
 
-	return "", importBazelrc(filepath.Join(home, ".bazelrc"), path)
+	return "", importBazelrc(filepath.Join(home, ".bazelrc"), httpBazelrcPath)
 }
 
 func importBazelrc(bazelrc string, path string) error {
