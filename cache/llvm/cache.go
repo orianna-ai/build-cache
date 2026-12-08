@@ -2,6 +2,7 @@ package llvm
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"net"
@@ -77,5 +78,9 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		server.GracefulStop()
 	}()
 
-	return server.Serve(listener)
+	if err := server.Serve(listener); !errors.Is(err, grpc.ErrServerStopped) {
+		return err
+	}
+
+	return nil
 }
