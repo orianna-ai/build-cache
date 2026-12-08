@@ -39,16 +39,10 @@ func setupBazel(bazelAddress string, httpAddress string) (string, error) {
 	path := filepath.Join(home, ".build-cache", "bazelrc")
 	grpcPath := path + ".grpc"
 
-	// Bazel itself picks the cache, since only it knows which version runs in a workspace. Before
-	// 8.6, Bazel fails a build whose gRPC cache can't be reached and fails to start with the option
-	// that stops that, and before 8.7 it doesn't know the import, which it warns about and skips.
 	bazelrc := fmt.Sprintf(`build --remote_cache=http://%s/bazel
 try-import-if-bazel-version >=8.7.0 %s
 `, httpAddress, grpcPath)
 
-	// The last three options keep a cache that can't be reached from failing the build: the
-	// download falls back to Bazel's own downloader, and the actions to running locally. The remote
-	// cache is set for `build` too, which the line above would otherwise win for.
 	grpc := fmt.Sprintf(`common --remote_cache=grpc://%[1]s
 build --remote_cache=grpc://%[1]s
 common --experimental_remote_downloader=grpc://%[1]s
