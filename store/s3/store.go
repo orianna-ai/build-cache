@@ -98,10 +98,8 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	return store, nil
 }
 
-// configureTransport bounds a transport's connections, and how long a request waits on one that
-// died without closing, as connections do when the machine is suspended: a request waits a minute
-// for a response to start, and an HTTP/2 connection that receives nothing for 30 seconds is pinged,
-// and closed if it doesn't answer.
+// configureTransport caps a transport's connections and times out requests on a connection that
+// died without closing, as one does when the machine is suspended.
 func configureTransport(transport *http.Transport, config Config) {
 	transport.ForceAttemptHTTP2 = true
 	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second}
