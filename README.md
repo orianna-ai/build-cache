@@ -64,7 +64,8 @@ Cache a command's output under a key, or restore it if it's already cached:
 build-cache run --key "$key" --output build/MyApp.app -- build_my_app
 ```
 
-A key can hold several outputs, each restored to its own path:
+A key can hold several outputs. Outputs are saved in one tar archive, each under its path, so they
+are restored to the paths they were saved from:
 
 ```sh
 build-cache run --key "$key" --output DerivedData --output node_modules -- build_my_app

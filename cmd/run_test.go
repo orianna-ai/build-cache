@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,8 +88,8 @@ func TestRunCached(t *testing.T) {
 }
 
 // TestSaveOutput checks that a directory, with a nested executable and a symlink, and a single
-// file are stored as zstd-compressed tar archives of entries relative to the saved path, with their modes and
-// modification times to the nanosecond.
+// file are stored as zstd-compressed tar archives of entries under the saved path, with their
+// modes and modification times to the nanosecond.
 func TestSaveOutput(t *testing.T) {
 	store := memory.NewStore(memory.Config{})
 
@@ -156,14 +157,14 @@ func TestSaveOutput(t *testing.T) {
 		want []string
 	}{
 		{key: "ios", want: []string{
-			"./ dir 755",
-			"./Frameworks/ dir 755",
-			"./Frameworks/Lib file 755 lib",
-			"./Info.plist file 644 plist",
-			"./Lib symlink Frameworks/Lib",
+			app + "/ dir 755",
+			app + "/Frameworks/ dir 755",
+			app + "/Frameworks/Lib file 755 lib",
+			app + "/Info.plist file 644 plist",
+			app + "/Lib symlink Frameworks/Lib",
 		}},
 		{key: "android", want: []string{
-			". file 644 apk",
+			apk + " file 644 apk",
 		}},
 	}
 
@@ -293,19 +294,22 @@ func TestRunCachedReplacesCorruptOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restored := filepath.Join(dir, "restored")
-	if err := restoreOutputs(ctx, address, "key", []string{restored}); err != nil {
+	if err := os.Remove(output); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := restoreOutputs(ctx, address, "key", []string{output}); err != nil {
 		t.Fatalf("got %v, want the corrupt output replaced", err)
 	}
 
-	if data, _ := os.ReadFile(restored); string(data) != "built\n" {
+	if data, _ := os.ReadFile(output); string(data) != "built\n" {
 		t.Fatalf("got output %q, want %q", data, "built\n")
 	}
 }
 
 // TestRestoreOutput restores stored directories and files over what's at the target path, with
-// their modes and modification times, and checks that a missing key, a corrupt download or an
-// output that reaches outside its root leaves the path alone.
+// their modes and modification times, and checks that a missing key, a corrupt download, an output
+// saved from another path or one that reaches outside its root leaves the path alone.
 func TestRestoreOutput(t *testing.T) {
 	memoryStore := memory.NewStore(memory.Config{})
 
@@ -319,29 +323,36 @@ func TestRestoreOutput(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
-	putTestOutput(t, memoryStore, "ios", []testEntry{
-		{name: "./", mode: 0o755, kind: tar.TypeDir},
-		{name: "./Frameworks/", mode: 0o755, kind: tar.TypeDir},
-		{name: "./Frameworks/Lib", mode: 0o755, kind: tar.TypeReg, contents: "lib"},
-		{name: "./Info.plist", mode: 0o644, kind: tar.TypeReg, contents: "plist"},
-		{name: "./Lib", kind: tar.TypeSymlink, link: "Frameworks/Lib"},
-	})
-	android := buildTestOutput(t, []testEntry{
-		{name: ".", mode: 0o644, kind: tar.TypeReg, contents: "apk"},
-	})
-	putTestBytes(t, memoryStore, "android", android)
+	app := filepath.Join(dir, "restored", "App.app")
+	apk := filepath.Join(dir, "restored", "app.apk")
+	escape := filepath.Join(dir, "restored", "escape")
 
-	corrupt := bytes.Clone(android)
+	putTestOutput(t, memoryStore, "ios", []testEntry{
+		{name: app + "/", mode: 0o755, kind: tar.TypeDir},
+		{name: app + "/Frameworks/", mode: 0o755, kind: tar.TypeDir},
+		{name: app + "/Frameworks/Lib", mode: 0o755, kind: tar.TypeReg, contents: "lib"},
+		{name: app + "/Info.plist", mode: 0o644, kind: tar.TypeReg, contents: "plist"},
+		{name: app + "/Lib", kind: tar.TypeSymlink, link: "Frameworks/Lib"},
+	})
+	putTestOutput(t, memoryStore, "android", []testEntry{
+		{name: apk, mode: 0o644, kind: tar.TypeReg, contents: "apk"},
+	})
+
+	corrupt := buildTestOutput(t, []testEntry{
+		{name: filepath.Join(dir, "restored", "corrupt"), mode: 0o644, kind: tar.TypeReg, contents: "apk"},
+	})
 	corrupt[len(corrupt)-8] ^= 0xff
 	putTestBytes(t, memoryStore, "corrupt", corrupt)
 
-	putTestOutput(t, memoryStore, "escape", []testEntry{
-		{name: "./", mode: 0o755, kind: tar.TypeDir},
-		{name: "./out", kind: tar.TypeSymlink, link: dir},
-		{name: "./out/escaped", mode: 0o644, kind: tar.TypeReg, contents: "escaped"},
+	putTestOutput(t, memoryStore, "elsewhere", []testEntry{
+		{name: filepath.Join(dir, "saved", "elsewhere"), mode: 0o644, kind: tar.TypeReg, contents: "apk"},
 	})
 
-	app := filepath.Join(dir, "restored", "App.app")
+	putTestOutput(t, memoryStore, "escape", []testEntry{
+		{name: escape + "/", mode: 0o755, kind: tar.TypeDir},
+		{name: escape + "/out", kind: tar.TypeSymlink, link: dir},
+		{name: escape + "/out/escaped", mode: 0o644, kind: tar.TypeReg, contents: "escaped"},
+	})
 
 	if err := os.MkdirAll(app, 0o755); err != nil {
 		t.Fatal(err)
@@ -364,8 +375,6 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v for the stale file, want it removed", err)
 	}
 
-	apk := filepath.Join(dir, "restored", "app.apk")
-
 	if err := restoreOutputs(ctx, address, "android", []string{apk}); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +385,7 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
 	}
 
-	for _, key := range []string{"missing", "corrupt", "escape"} {
+	for _, key := range []string{"missing", "corrupt", "elsewhere", "escape"} {
 		target := filepath.Join(dir, "restored", key)
 
 		if err := restoreOutputs(ctx, address, key, []string{target}); err == nil {
@@ -527,18 +536,22 @@ func TestRunCachedResets(t *testing.T) {
 		}
 	}
 
-	restored := filepath.Join(dir, "restored")
-	if err := restoreOutputs(ctx, address, "key", []string{restored}); err != nil {
+	if err := os.Remove(output); err != nil {
 		t.Fatal(err)
 	}
 
-	if data, _ := os.ReadFile(restored); string(data) != "new\n" {
+	if err := restoreOutputs(ctx, address, "key", []string{output}); err != nil {
+		t.Fatal(err)
+	}
+
+	if data, _ := os.ReadFile(output); string(data) != "new\n" {
 		t.Fatalf("got output %q, want %q", data, "new\n")
 	}
 }
 
 // TestRunCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
-// own path, and that a restore that can't unpack all of them replaces none.
+// own path, in whatever order they are asked for, and that a key that doesn't hold exactly the
+// outputs asked for restores none of them.
 func TestRunCachedSavesEachOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
@@ -562,91 +575,98 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restored := []string{
-		filepath.Join(dir, "restored", "app"),
-		filepath.Join(dir, "restored", "nested", "deps"),
-		filepath.Join(dir, "restored", "log"),
+	for _, output := range outputs {
+		if err := os.RemoveAll(output); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if err := restoreOutputs(ctx, address, "key", restored); err != nil {
+	if err := restoreOutputs(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
 		t.Fatal(err)
 	}
 
 	for file, want := range map[string]string{
-		filepath.Join(restored[0], "bin", "app"): "app\n",
-		filepath.Join(restored[1], "lock"):       "deps\n",
-		restored[2]:                              "log\n",
+		filepath.Join(outputs[0], "bin", "app"): "app\n",
+		filepath.Join(outputs[1], "lock"):       "deps\n",
+		outputs[2]:                              "log\n",
 	} {
 		if data, _ := os.ReadFile(file); string(data) != want {
 			t.Fatalf("got %s %q, want %q", file, data, want)
 		}
 	}
 
-	untouched := []string{
-		filepath.Join(dir, "untouched", "app"),
-		filepath.Join(dir, "untouched", "deps"),
-		filepath.Join(dir, "untouched", "log"),
-		filepath.Join(dir, "untouched", "extra"),
-	}
+	other := filepath.Join(dir, "other")
 
-	for _, target := range untouched {
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	for name, targets := range map[string][]string{
+		"more outputs":       append([]string{other}, outputs...),
+		"fewer outputs":      outputs[:2],
+		"a different output": {outputs[0], outputs[1], other},
+	} {
+		for _, target := range append([]string{other}, outputs...) {
+			if err := os.RemoveAll(target); err != nil {
+				t.Fatal(err)
+			}
 
-		if err := os.WriteFile(target, []byte("kept\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := restoreOutputs(ctx, address, "key", untouched); err == nil {
-		t.Fatal("restored more outputs than were saved")
-	}
-
-	for _, target := range untouched {
-		if data, _ := os.ReadFile(target); string(data) != "kept\n" {
-			t.Fatalf("got %s %q, want it kept", target, data)
-		}
-	}
-}
-
-// TestRunCachedRestoresFilesBeforeOtherOutputs checks that a file saved before other outputs, even
-// one that fills its last tar block, leaves the next output readable.
-func TestRunCachedRestoresFilesBeforeOtherOutputs(t *testing.T) {
-	server := httptest.NewServer(&httpcache.Cache{
-		Logger: slog.New(slog.DiscardHandler),
-		Store:  memory.NewStore(memory.Config{}),
-	})
-	defer server.Close()
-
-	address := strings.TrimPrefix(server.URL, "http://")
-	ctx := context.Background()
-	dir := t.TempDir()
-	block := strings.Repeat("x", 512)
-
-	for _, contents := range []string{"short\n", block} {
-		outputs := []string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}
-
-		for _, output := range outputs {
-			if err := os.WriteFile(output, []byte(contents), 0o644); err != nil {
+			if err := os.WriteFile(target, []byte("kept\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
 
-		if err := saveOutputs(ctx, address, contents, outputs); err != nil {
-			t.Fatal(err)
+		if err := restoreOutputs(ctx, address, "key", targets); err == nil {
+			t.Fatalf("restored %s than were saved", name)
 		}
 
-		restored := []string{filepath.Join(dir, "restored", "first"), filepath.Join(dir, "restored", "second")}
-		if err := restoreOutputs(ctx, address, contents, restored); err != nil {
-			t.Fatal(err)
-		}
-
-		for _, file := range restored {
-			if data, _ := os.ReadFile(file); string(data) != contents {
-				t.Fatalf("got %s %q, want %q", file, data, contents)
+		for _, target := range append([]string{other}, outputs...) {
+			if data, _ := os.ReadFile(target); string(data) != "kept\n" {
+				t.Fatalf("got %s %q after restoring %s, want it kept", target, data, name)
 			}
 		}
+	}
+}
+
+// TestPackOutputs checks that several outputs are packed into one tar archive, each under its path.
+func TestPackOutputs(t *testing.T) {
+	dir := t.TempDir()
+	outputs := []string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}
+
+	if err := os.MkdirAll(outputs[0], 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, file := range []string{filepath.Join(outputs[0], "file"), outputs[1]} {
+		if err := os.WriteFile(file, []byte("contents\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var archive bytes.Buffer
+	if err := packOutputs(&archive, outputs); err != nil {
+		t.Fatal(err)
+	}
+
+	zstdReader, err := zstd.NewReader(&archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zstdReader.Close()
+
+	var names []string
+
+	tarReader := tar.NewReader(zstdReader)
+	for {
+		header, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+
+		names = append(names, header.Name)
+	}
+
+	want := []string{outputName(outputs[0]) + "/", outputName(outputs[0]) + "/file", outputName(outputs[1])}
+	if !slices.Equal(names, want) {
+		t.Fatalf("got entries %q, want %q", names, want)
 	}
 }
 
