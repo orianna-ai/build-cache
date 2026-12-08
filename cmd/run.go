@@ -143,6 +143,7 @@ func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
 	return nil
 }
 
+// artifactExists reports whether an artifact is saved under `key`.
 func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	request, err := http.NewRequestWithContext(ctx, http.MethodHead, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -158,12 +159,12 @@ func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	return response.StatusCode == http.StatusOK
 }
 
+// artifactURL is where the http cache keeps the artifact saved under `key`.
 func artifactURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-// saveArtifact saves the outputs under `key` as one artifact, a zstd-compressed tar archive with each
-// output under its path.
+// saveArtifact saves the outputs under `key` as one zstd-compressed tar archive.
 func saveArtifact(ctx context.Context, httpAddress string, key string, outputs []string) error {
 	for _, output := range outputs {
 		if _, err := os.Lstat(output); err != nil {
