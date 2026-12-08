@@ -73,7 +73,7 @@ func TestRunCached(t *testing.T) {
 		t.Fatalf("got %v, want exit status 3", err)
 	}
 
-	if err := restoreOutputs(ctx, address, "failed", []string{filepath.Join(dir, "restored")}); err == nil {
+	if err := restoreArtifact(ctx, address, "failed", []string{filepath.Join(dir, "restored")}); err == nil {
 		t.Fatal("got the failed command's output saved, want nothing saved")
 	}
 
@@ -140,15 +140,15 @@ func TestSaveOutput(t *testing.T) {
 		}
 	}
 
-	if err := saveOutputs(ctx, address, "ios", []string{app}); err != nil {
+	if err := saveArtifact(ctx, address, "ios", []string{app}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := saveOutputs(ctx, address, "android", []string{apk}); err != nil {
+	if err := saveArtifact(ctx, address, "android", []string{apk}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := saveOutputs(ctx, address, "missing", []string{filepath.Join(dir, "missing")}); err == nil {
+	if err := saveArtifact(ctx, address, "missing", []string{filepath.Join(dir, "missing")}); err == nil {
 		t.Fatal("got nil error saving a missing path, want one")
 	}
 
@@ -298,7 +298,7 @@ func TestRunCachedReplacesCorruptOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreOutputs(ctx, address, "key", []string{output}); err != nil {
+	if err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
 		t.Fatalf("got %v, want the corrupt output replaced", err)
 	}
 
@@ -362,7 +362,7 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreOutputs(ctx, address, "ios", []string{app}); err != nil {
+	if err := restoreArtifact(ctx, address, "ios", []string{app}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -375,20 +375,20 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v for the stale file, want it removed", err)
 	}
 
-	if err := restoreOutputs(ctx, address, "android", []string{apk}); err != nil {
+	if err := restoreArtifact(ctx, address, "android", []string{apk}); err != nil {
 		t.Fatal(err)
 	}
 
 	assertTestFile(t, apk, "apk", 0o644)
 
-	if err := restoreOutputs(ctx, address, "missing", []string{filepath.Join(dir, "restored", "missing")}); !errors.Is(err, store.ErrNotFound) {
+	if err := restoreArtifact(ctx, address, "missing", []string{filepath.Join(dir, "restored", "missing")}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
 	}
 
 	for _, key := range []string{"missing", "corrupt", "elsewhere", "escape"} {
 		target := filepath.Join(dir, "restored", key)
 
-		if err := restoreOutputs(ctx, address, key, []string{target}); err == nil {
+		if err := restoreArtifact(ctx, address, key, []string{target}); err == nil {
 			t.Fatalf("got nil error restoring %s, want one", key)
 		}
 
@@ -540,7 +540,7 @@ func TestRunCachedResets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreOutputs(ctx, address, "key", []string{output}); err != nil {
+	if err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -581,7 +581,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 		}
 	}
 
-	if err := restoreOutputs(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
+	if err := restoreArtifact(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -597,7 +597,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 
 	other := filepath.Join(dir, "other")
 
-	for name, targets := range map[string][]string{
+	for name, asked := range map[string][]string{
 		"more outputs":       append([]string{other}, outputs...),
 		"fewer outputs":      outputs[:2],
 		"a different output": {outputs[0], outputs[1], other},
@@ -612,7 +612,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 			}
 		}
 
-		if err := restoreOutputs(ctx, address, "key", targets); err == nil {
+		if err := restoreArtifact(ctx, address, "key", asked); err == nil {
 			t.Fatalf("restored %s than were saved", name)
 		}
 
