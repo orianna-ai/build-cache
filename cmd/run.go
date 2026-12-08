@@ -31,7 +31,7 @@ var (
 var runCmd = &cobra.Command{
 	Use:   "run --key KEY --output PATH [--output PATH...] -- COMMAND [ARG...]",
 	Short: "Restore a command's outputs from the cache, or run the command and save its outputs",
-	Long:  "Restore the files or directories at the output paths from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its outputs under the key. Outputs are restored to the paths they were saved from. Outputs that can't be unpacked are deleted, and replaced once the command succeeds, as any outputs are with --reset; ones that couldn't be downloaded are kept. A cache that can't be reached never fails the build: the command runs and its outputs just aren't saved. It exits with the command's status, or 0 if the outputs were restored.",
+	Long:  "Restore the outputs saved under the key, or run the command and save them. A cache that can't be reached never fails the build. It exits with the command's status, or 0 if the outputs were restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := runCached(cmd.Context(), httpAddress, runKey, runOutputs, runReset, args, cmd.ErrOrStderr())
