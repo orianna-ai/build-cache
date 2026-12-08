@@ -41,18 +41,6 @@ type upload struct {
 	err  error
 }
 
-// configureTransport bounds a transport's connections, and how long a request waits on one that
-// died without closing, as connections do when the machine is suspended: a request waits a minute
-// for a response to start, and an HTTP/2 connection that receives nothing for 30 seconds is pinged,
-// and closed if it doesn't answer.
-func configureTransport(transport *http.Transport, config Config) {
-	transport.ForceAttemptHTTP2 = true
-	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second}
-	transport.MaxConnsPerHost = config.MaxConnections
-	transport.MaxIdleConnsPerHost = config.MaxConnections
-	transport.ResponseHeaderTimeout = time.Minute
-}
-
 // NewStore constructs a store for the bucket in `config`.
 func NewStore(ctx context.Context, config Config) (*Store, error) {
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
@@ -108,6 +96,18 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	}
 
 	return store, nil
+}
+
+// configureTransport bounds a transport's connections, and how long a request waits on one that
+// died without closing, as connections do when the machine is suspended: a request waits a minute
+// for a response to start, and an HTTP/2 connection that receives nothing for 30 seconds is pinged,
+// and closed if it doesn't answer.
+func configureTransport(transport *http.Transport, config Config) {
+	transport.ForceAttemptHTTP2 = true
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second}
+	transport.MaxConnsPerHost = config.MaxConnections
+	transport.MaxIdleConnsPerHost = config.MaxConnections
+	transport.ResponseHeaderTimeout = time.Minute
 }
 
 // Delete deletes the object at `key`, if there is one.
