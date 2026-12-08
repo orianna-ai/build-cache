@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -43,9 +44,7 @@ type upload struct {
 // NewStore constructs a store for the bucket in `config`.
 func NewStore(ctx context.Context, config Config) (*Store, error) {
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
-		transport.ForceAttemptHTTP2 = true
-		transport.MaxConnsPerHost = config.MaxConnections
-		transport.MaxIdleConnsPerHost = config.MaxConnections
+		configureTransport(transport, config)
 	})
 
 	options := []func(*awsconfig.LoadOptions) error{
@@ -91,13 +90,21 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	if config.ReadEndpoint != "" {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.DisableCompression = true
-		transport.MaxConnsPerHost = config.MaxConnections
-		transport.MaxIdleConnsPerHost = config.MaxConnections
+		configureTransport(transport, config)
 
 		store.readClient = &http.Client{Transport: otelhttp.NewTransport(transport)}
 	}
 
 	return store, nil
+}
+
+// configureTransport caps a transport's connections and times out requests on dead ones.
+func configureTransport(transport *http.Transport, config Config) {
+	transport.ForceAttemptHTTP2 = true
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second}
+	transport.MaxConnsPerHost = config.MaxConnections
+	transport.MaxIdleConnsPerHost = config.MaxConnections
+	transport.ResponseHeaderTimeout = time.Minute
 }
 
 // Delete deletes the object at `key`, if there is one.
