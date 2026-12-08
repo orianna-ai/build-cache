@@ -291,7 +291,6 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 			return err
 		}
 
-		// each output is its own tar archive, which a reader leaves the stream at the end of
 		temporary, err := unpackOutput(tar.NewReader(zstdReader), filepath.Dir(target))
 		if err != nil {
 			return err
