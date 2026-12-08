@@ -69,9 +69,9 @@ func runCached(
 		return err
 	}
 
-	restoreErr := store.ErrNotFound
+	corrupt, restoreErr := false, store.ErrNotFound
 	if !reset {
-		restoreErr = restoreArtifact(ctx, httpAddress, key, outputs)
+		corrupt, restoreErr = restoreArtifact(ctx, httpAddress, key, outputs)
 	}
 
 	if restoreErr == nil {
@@ -89,14 +89,12 @@ func runCached(
 		return err
 	}
 
-	if !reset && artifactExists(ctx, httpAddress, key) {
-		return nil
-	}
-
-	if reset {
+	if reset || corrupt {
 		if err := deleteArtifact(ctx, httpAddress, key); err != nil {
 			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
 		}
+	} else if artifactExists(ctx, httpAddress, key) {
+		return nil
 	}
 
 	if err := saveArtifact(ctx, httpAddress, key, outputs); err != nil {
@@ -125,7 +123,7 @@ func checkOutputs(outputs []string) error {
 	return nil
 }
 
-// deleteOutput deletes the output saved under `key`.
+// deleteArtifact deletes the artifact saved under `key`.
 func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -283,41 +281,34 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 }
 
 // restoreArtifact restores the outputs from the artifact saved under `key`, and replaces each only
-// once all of them are unpacked. An artifact that arrives whole and can't be read is deleted, but
-// not one whose outputs only couldn't be written to disk.
-func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) error {
+// once all of them are unpacked. It reports the artifact as corrupt if it arrived whole and still
+// couldn't be unpacked.
+func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) (bool, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusNotFound {
-		return store.ErrNotFound
+		return false, store.ErrNotFound
 	} else if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
+		return false, fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
 	err = unpackOutputs(response.Body, outputs)
-
-	var pathErr *fs.PathError
-	var linkErr *os.LinkError
-	if err == nil || errors.As(err, &pathErr) || errors.As(err, &linkErr) {
-		return err
+	if err == nil {
+		return false, nil
 	}
 
-	if _, downloadErr := io.Copy(io.Discard, response.Body); downloadErr == nil {
-		if deleteErr := deleteArtifact(ctx, httpAddress, key); deleteErr != nil {
-			return errors.Join(err, deleteErr)
-		}
-	}
+	_, downloadErr := io.Copy(io.Discard, response.Body)
 
-	return err
+	return downloadErr == nil, err
 }
 
 // unpackOutputs unpacks an artifact from `reader` to `outputs`.

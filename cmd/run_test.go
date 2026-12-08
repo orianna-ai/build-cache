@@ -73,7 +73,7 @@ func TestRunCached(t *testing.T) {
 		t.Fatalf("got %v, want exit status 3", err)
 	}
 
-	if err := restoreArtifact(ctx, address, "failed", []string{filepath.Join(dir, "restored")}); err == nil {
+	if _, err := restoreArtifact(ctx, address, "failed", []string{filepath.Join(dir, "restored")}); err == nil {
 		t.Fatal("got the failed command's output saved, want nothing saved")
 	}
 
@@ -298,7 +298,7 @@ func TestRunCachedReplacesCorruptOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
 		t.Fatalf("got %v, want the corrupt output replaced", err)
 	}
 
@@ -362,7 +362,7 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreArtifact(ctx, address, "ios", []string{app}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "ios", []string{app}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -375,20 +375,20 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v for the stale file, want it removed", err)
 	}
 
-	if err := restoreArtifact(ctx, address, "android", []string{apk}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "android", []string{apk}); err != nil {
 		t.Fatal(err)
 	}
 
 	assertTestFile(t, apk, "apk", 0o644)
 
-	if err := restoreArtifact(ctx, address, "missing", []string{filepath.Join(dir, "restored", "missing")}); !errors.Is(err, store.ErrNotFound) {
+	if _, err := restoreArtifact(ctx, address, "missing", []string{filepath.Join(dir, "restored", "missing")}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
 	}
 
 	for _, key := range []string{"missing", "corrupt", "elsewhere", "escape"} {
 		target := filepath.Join(dir, "restored", key)
 
-		if err := restoreArtifact(ctx, address, key, []string{target}); err == nil {
+		if _, err := restoreArtifact(ctx, address, key, []string{target}); err == nil {
 			t.Fatalf("got nil error restoring %s, want one", key)
 		}
 
@@ -540,7 +540,7 @@ func TestRunCachedResets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -581,7 +581,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 		}
 	}
 
-	if err := restoreArtifact(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -612,7 +612,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 			}
 		}
 
-		if err := restoreArtifact(ctx, address, "key", asked); err == nil {
+		if _, err := restoreArtifact(ctx, address, "key", asked); err == nil {
 			t.Fatalf("restored %s than were saved", name)
 		}
 
@@ -755,40 +755,5 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 
 	if _, err := saved.Stat(ctx, "http/run/key"); err != nil || cutSaved.puts != 0 {
 		t.Fatalf("got %v and %d puts, want the output kept", err, cutSaved.puts)
-	}
-}
-
-// TestRestoreOutputKeepsOutputItCantWrite checks that outputs that can't be written to disk stay
-// saved.
-func TestRestoreOutputKeepsOutputItCantWrite(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	output := filepath.Join(dir, "parent", "out")
-
-	saved := memory.NewStore(memory.Config{})
-	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
-	defer server.Close()
-
-	address := strings.TrimPrefix(server.URL, "http://")
-
-	build := []string{"sh", "-c", `mkdir -p "$(dirname "$0")" && echo built > "$0"`, output}
-	if err := runCached(ctx, address, "key", []string{output}, false, build, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.RemoveAll(filepath.Dir(output)); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Dir(output), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := restoreArtifact(ctx, address, "key", []string{output}); err == nil {
-		t.Fatal("got no error restoring under a path that isn't a directory")
-	}
-
-	if _, err := saved.Stat(ctx, "http/run/key"); err != nil {
-		t.Fatalf("got %v, want the output kept", err)
 	}
 }
