@@ -56,8 +56,7 @@ type Cache struct {
 	Store store.Store
 }
 
-// Serve answers gRPC requests on `listener` until `ctx` is done, then waits up to 10 seconds for
-// the requests in flight to finish.
+// Serve answers gRPC requests on `listener` until `ctx` is done.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	logger := logging.LoggerFunc(func(ctx context.Context, level logging.Level, msg string, fields ...any) {
 		c.Logger.Log(ctx, slog.Level(level), msg, fields...)
