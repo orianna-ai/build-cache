@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,11 +13,10 @@ import (
 func TestSetupAll(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "it's home")
 	t.Setenv("HOME", home)
-	t.Setenv("PATH", t.TempDir())
 	t.Setenv("GRADLE_USER_HOME", "")
 	t.Setenv("XCODE_XCCONFIG_FILE", "")
 
-	script, err := setupAll(context.Background(), "127.0.0.1:12322", "127.0.0.1:12321", "/tmp/llvm.sock")
+	script, err := setupAll("127.0.0.1:12322", "127.0.0.1:12321", "/tmp/llvm.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,6 +24,7 @@ func TestSetupAll(t *testing.T) {
 	for _, file := range []string{
 		filepath.Join(home, ".bazelrc"),
 		filepath.Join(home, ".build-cache", "bazelrc"),
+		filepath.Join(home, ".build-cache", "bazelrc.grpc"),
 		filepath.Join(home, ".build-cache", "metro.config.js"),
 		filepath.Join(home, ".build-cache", "sccache.toml"),
 		filepath.Join(home, ".build-cache", "xcode.xcconfig"),
