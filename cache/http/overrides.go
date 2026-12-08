@@ -20,16 +20,16 @@ type handler func(writer http.ResponseWriter, request *http.Request) error
 // request to `next`.
 type override func(cache *Cache, next handler) handler
 
-// overrides is everything the cache does for one tool that it doesn't do for the others.
+// overrides holds one override per tool: everything the cache does for it and not for the others.
 var overrides = []override{
-	nxStored,
-	sccacheDirectories,
-	turboStatus,
+	nxOverride,
+	sccacheOverride,
+	turboOverride,
 }
 
-// nxStored answers a write the store fails as stored. Nx fails a task on an error, where every
+// nxOverride answers a write the store fails as stored. Nx fails a task on an error, where every
 // other tool builds on without the cache.
-func nxStored(cache *Cache, next handler) handler {
+func nxOverride(cache *Cache, next handler) handler {
 	return func(writer http.ResponseWriter, request *http.Request) error {
 		if request.Method != http.MethodPut || !strings.HasPrefix(path.Clean("/"+request.URL.Path), "/nx/") {
 			return next(writer, request)
@@ -43,12 +43,12 @@ func nxStored(cache *Cache, next handler) handler {
 	}
 }
 
-// sccacheDirectories answers the WebDAV requests sccache makes for an entry's directories before
+// sccacheOverride answers the WebDAV requests sccache makes for an entry's directories before
 // it writes the entry, under the path `setup sccache` points it at. Entries have no directories, so
 // a `MKCOL` creates nothing, and a `PROPFIND` describes a path that ends in a slash as a directory
 // that exists and any other path as the entry there. sccache only stops making these requests with
 // a setting its older releases refuse to start with.
-func sccacheDirectories(cache *Cache, next handler) handler {
+func sccacheOverride(cache *Cache, next handler) handler {
 	return func(writer http.ResponseWriter, request *http.Request) error {
 		if !strings.HasPrefix(path.Clean("/"+request.URL.Path)+"/", "/sccache/") {
 			return next(writer, request)
@@ -115,9 +115,9 @@ func (c *Cache) propfind(writer http.ResponseWriter, request *http.Request) erro
 	return nil
 }
 
-// turboStatus reports remote caching as enabled to Turborepo's status check, under the path
+// turboOverride reports remote caching as enabled to Turborepo's status check, under the path
 // `setup turbo` points it at. Turborepo otherwise warns that remote caching is unavailable.
-func turboStatus(_ *Cache, next handler) handler {
+func turboOverride(_ *Cache, next handler) handler {
 	return func(writer http.ResponseWriter, request *http.Request) error {
 		if request.Method != http.MethodGet || request.URL.Path != "/turbo/v8/artifacts/status" {
 			return next(writer, request)
