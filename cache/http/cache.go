@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"path"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -55,67 +54,72 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 // ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
-// writes it, and `DELETE` removes it. A `GET` of `/turbo/v8/artifacts/status`, Turborepo's status
-// check under the path `setup turbo` points it at, reports remote caching as enabled, which
-// Turborepo otherwise warns is unavailable. A read the store fails is answered as a miss. A write it
-// fails is answered as stored for Nx, which fails a task on an error, and as an error for every other
-// tool, since Bazel would otherwise upload a record that points at outputs the store doesn't have.
+// writes it, and `DELETE` removes it, apart from what a tool needs answered differently, which is
+// in `overrides`. A read the store fails is answered as a miss, and a write it fails as an error,
+// since Bazel would otherwise upload a record that points at outputs the store doesn't have.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if request.Method == http.MethodGet && request.URL.Path == "/turbo/v8/artifacts/status" {
-		writer.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(writer, `{"status":"enabled"}`)
-		return
+	serve := c.serve
+	for _, override := range overrides {
+		serve = override(c, serve)
 	}
 
-	key := path.Join("http", path.Clean("/"+request.URL.Path))
-
-	var err error
-
-	switch request.Method {
-	case http.MethodDelete:
-		err = c.Store.Delete(request.Context(), key)
-
-	case http.MethodGet:
-		err = c.get(writer, request, key)
-
-	case http.MethodHead:
-		var size int64
-		if size, err = c.Store.Stat(request.Context(), key); err == nil {
-			writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-		}
-
-	case http.MethodPut:
-		err = c.put(request, key)
-
-	default:
-		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
-		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
+	err := serve(writer, request)
 	if err == nil {
 		return
 	}
 
 	if !errors.Is(err, store.ErrNotFound) {
-		c.Logger.Warn(
-			"failed to serve request",
-			slog.String("method", request.Method),
-			slog.String("key", key),
-			slog.Any("error", err),
-		)
+		c.warn(request, err)
 	}
 
 	switch request.Method {
 	case http.MethodGet, http.MethodHead:
 		http.Error(writer, "not found", http.StatusNotFound)
-	case http.MethodPut:
-		if !strings.HasPrefix(key, "http/nx/") {
-			http.Error(writer, err.Error(), http.StatusBadGateway)
-		}
 	default:
 		http.Error(writer, err.Error(), http.StatusBadGateway)
 	}
+}
+
+// serve reads, writes or removes the entry at the request path, and returns the store's error if
+// it fails before anything is written to the response.
+func (c *Cache) serve(writer http.ResponseWriter, request *http.Request) error {
+	key := path.Join("http", path.Clean("/"+request.URL.Path))
+
+	switch request.Method {
+	case http.MethodDelete:
+		return c.Store.Delete(request.Context(), key)
+
+	case http.MethodGet:
+		return c.get(writer, request, key)
+
+	case http.MethodHead:
+		size, err := c.Store.Stat(request.Context(), key)
+		if err != nil {
+			return err
+		}
+
+		writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+
+		return nil
+
+	case http.MethodPut:
+		return c.put(request, key)
+
+	default:
+		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
+		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
+
+		return nil
+	}
+}
+
+func (c *Cache) warn(request *http.Request, err error) {
+	c.Logger.Warn(
+		"failed to serve request",
+		slog.String("method", request.Method),
+		slog.String("key", path.Join("http", path.Clean("/"+request.URL.Path))),
+		slog.Any("error", err),
+	)
 }
 
 // get streams the entry at `key` to the response. Once the first byte has been written the status
