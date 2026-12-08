@@ -419,3 +419,57 @@ func TestFetchBlobFails(t *testing.T) {
 		t.Fatalf("got %v, want NotFound", err)
 	}
 }
+
+// countingStore counts the entries looked up in the store it wraps.
+type countingStore struct {
+	store.Store
+	stats atomic.Int64
+}
+
+func (s *countingStore) Stat(ctx context.Context, key string) (int64, error) {
+	s.stats.Add(1)
+
+	return s.Store.Stat(ctx, key)
+}
+
+// TestFindMissingBlobsRemembersStored checks that a blob the store has is looked up once however
+// often Bazel asks about it, and that one it doesn't have is looked up every time, since it may be
+// stored by then.
+func TestFindMissingBlobsRemembersStored(t *testing.T) {
+	ctx := context.Background()
+	stored, missing := []byte("a stored blob"), []byte("a missing blob")
+
+	s := &countingStore{Store: memory.NewStore(memory.Config{})}
+	conn := serve(t, s)
+
+	if _, err := write(t, conn, fmt.Sprintf("uploads/1/blobs/%s/%d", hashOf(stored), len(stored)), stored); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		data      []byte
+		wantStats int64
+	}{
+		{data: stored, wantStats: 1},
+		{data: missing, wantStats: 3},
+	} {
+		s.stats.Store(0)
+
+		for range 3 {
+			response, err := executionv2.NewContentAddressableStorageClient(conn).FindMissingBlobs(ctx, &executionv2.FindMissingBlobsRequest{
+				BlobDigests: []*executionv2.Digest{{Hash: hashOf(test.data), SizeBytes: int64(len(test.data))}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got, want := len(response.GetMissingBlobDigests()) == 1, bytes.Equal(test.data, missing); got != want {
+				t.Fatalf("got missing %t for %q, want %t", got, test.data, want)
+			}
+		}
+
+		if got := s.stats.Load(); got != test.wantStats {
+			t.Fatalf("got %d lookups of %q, want %d", got, test.data, test.wantStats)
+		}
+	}
+}

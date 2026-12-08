@@ -5,17 +5,21 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/buildbarn/bb-remote-asset/pkg/fetch"
 	"github.com/buildbarn/bb-remote-asset/pkg/proto/asset"
 	"github.com/buildbarn/bb-remote-asset/pkg/storage"
 	"github.com/buildbarn/bb-storage/pkg/auth"
+	"github.com/buildbarn/bb-storage/pkg/blobstore"
 	"github.com/buildbarn/bb-storage/pkg/blobstore/chunk"
 	"github.com/buildbarn/bb-storage/pkg/blobstore/coder"
 	"github.com/buildbarn/bb-storage/pkg/blobstore/grpcservers"
 	"github.com/buildbarn/bb-storage/pkg/capabilities"
 	"github.com/buildbarn/bb-storage/pkg/cas"
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
+	"github.com/buildbarn/bb-storage/pkg/eviction"
 	"github.com/buildbarn/bb-storage/pkg/zstd"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
@@ -37,6 +41,14 @@ const maximumMessageSize = 4 * 1024 * 1024
 // minimumChunkSize is the size Buildbarn splits a blob into chunks from: a blob of up to twice this
 // is stored as one entry, and a larger one as chunks of between this and twice this.
 const minimumChunkSize = 1024 * 1024
+
+// existenceCacheSize and existenceCacheDuration are how many entries the cache remembers are stored,
+// and for how long, before it asks the store again. Bazel asks about the same outputs over and
+// over, and each answer is otherwise a request to the store.
+const (
+	existenceCacheSize     = 100_000
+	existenceCacheDuration = 5 * time.Minute
+)
 
 // maximumChunkCount makes the largest blob about 100 GB.
 const maximumChunkCount = 100_000
@@ -138,7 +150,10 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 
 	provider := capabilities.NewMergingProvider([]capabilities.Provider{chunks, actions})
 	chunking := capabilities.NewBaseCDCParametersFetcher(chunks)
-	blobs := cas.NewReaderPutter(chunks, mappings)
+
+	storedChunks := blobstore.NewExistenceCachingBlobAccess[*chunk.Chunk](chunks, newExistenceCache())
+	storedMappings := blobstore.NewExistenceCachingBlobAccess[chunk.Mapping](mappings, newExistenceCache())
+	blobs := cas.NewReaderPutter(storedChunks, storedMappings)
 	anyone := auth.NewStaticAuthorizer(func(digest.InstanceName) bool { return true })
 
 	executionv2.RegisterCapabilitiesServer(server, capabilities.NewServer(provider))
@@ -146,12 +161,12 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	executionv2.RegisterContentAddressableStorageServer(
 		server,
 		grpcservers.NewContentAddressableStorageServer(
-			chunks, mappings, chunking, blobs, anyone, anyone, maximumMessageSize, maximumChunkCount,
+			storedChunks, storedMappings, chunking, blobs, anyone, anyone, maximumMessageSize, maximumChunkCount,
 		),
 	)
 	bytestream.RegisterByteStreamServer(
 		server,
-		grpcservers.NewByteStreamServer(chunks, mappings, chunking, compression, blobs),
+		grpcservers.NewByteStreamServer(storedChunks, storedMappings, chunking, compression, blobs),
 	)
 	assetv1.RegisterFetchServer(server, &fetchService{
 		fetcher: fetch.NewCachingFetcher(
@@ -166,4 +181,14 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	}()
 
 	return server.Serve(listener)
+}
+
+func newExistenceCache() *digest.ExistenceCache {
+	return digest.NewExistenceCache(
+		clock.SystemClock,
+		digest.KeyWithoutInstance,
+		existenceCacheSize,
+		existenceCacheDuration,
+		eviction.NewLRUSet[string](),
+	)
 }
