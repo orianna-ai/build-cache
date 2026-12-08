@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/buildbarn/bb-remote-asset/pkg/fetch"
 	"github.com/buildbarn/bb-remote-asset/pkg/proto/asset"
@@ -55,8 +56,7 @@ type Cache struct {
 	Store store.Store
 }
 
-// Serve answers gRPC requests on `listener` until `ctx` is done, then waits for the requests in
-// flight to finish.
+// Serve answers gRPC requests on `listener` until `ctx` is done.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	logger := logging.LoggerFunc(func(ctx context.Context, level logging.Level, msg string, fields ...any) {
 		c.Logger.Log(ctx, slog.Level(level), msg, fields...)
@@ -163,6 +163,10 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 
 	go func() {
 		<-ctx.Done()
+
+		timer := time.AfterFunc(10*time.Second, server.Stop)
+		defer timer.Stop()
+
 		server.GracefulStop()
 	}()
 
