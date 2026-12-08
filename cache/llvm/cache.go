@@ -38,10 +38,11 @@ type Cache struct {
 }
 
 // Serve answers gRPC requests on `listener` until `ctx` is done, then waits up to 10 seconds for
-// the requests in flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on messages, which a
-// large object would exceed. A request whose handler panics fails, and is logged with its stack,
-// rather than crashing the server, which gRPC doesn't prevent. Requests that succeed are logged at
-// the debug level. `TempDir` is emptied first, of objects a client exited before moving.
+// the requests in flight to finish. Xcode sends objects inline, so it lifts gRPC's 4 MiB limit on
+// messages, which a large object would exceed. A request whose handler panics fails, and is logged
+// with its stack, rather than crashing the server, which gRPC doesn't prevent. Requests that
+// succeed are logged at the debug level. `TempDir` is emptied first, of objects a client exited
+// before moving.
 func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	if c.TempDir != "" {
 		if err := os.RemoveAll(c.TempDir); err != nil {
