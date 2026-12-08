@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -40,12 +41,28 @@ type upload struct {
 	err  error
 }
 
+// responseTimeout is how long a request waits for a response to start once it's sent.
+var responseTimeout = time.Minute
+
+// pingTimeout is how long an HTTP/2 connection goes without receiving anything before it's pinged,
+// and how long it waits for the answer before it's closed.
+const pingTimeout = 15 * time.Second
+
+// configureTransport bounds a transport's connections, and how long a request waits on one that
+// died without closing, as connections do when the machine is suspended. Without the timeouts a
+// request on such a connection would hang until the operating system gave up on it.
+func configureTransport(transport *http.Transport, config Config) {
+	transport.ForceAttemptHTTP2 = true
+	transport.HTTP2 = &http.HTTP2Config{PingTimeout: pingTimeout, SendPingTimeout: pingTimeout}
+	transport.MaxConnsPerHost = config.MaxConnections
+	transport.MaxIdleConnsPerHost = config.MaxConnections
+	transport.ResponseHeaderTimeout = responseTimeout
+}
+
 // NewStore constructs a store for the bucket in `config`.
 func NewStore(ctx context.Context, config Config) (*Store, error) {
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(transport *http.Transport) {
-		transport.ForceAttemptHTTP2 = true
-		transport.MaxConnsPerHost = config.MaxConnections
-		transport.MaxIdleConnsPerHost = config.MaxConnections
+		configureTransport(transport, config)
 	})
 
 	options := []func(*awsconfig.LoadOptions) error{
@@ -91,8 +108,7 @@ func NewStore(ctx context.Context, config Config) (*Store, error) {
 	if config.ReadEndpoint != "" {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.DisableCompression = true
-		transport.MaxConnsPerHost = config.MaxConnections
-		transport.MaxIdleConnsPerHost = config.MaxConnections
+		configureTransport(transport, config)
 
 		store.readClient = &http.Client{Transport: otelhttp.NewTransport(transport)}
 	}

@@ -576,6 +576,46 @@ func TestReadEndpointFallsBack(t *testing.T) {
 	}
 }
 
+// TestReadEndpointTimesOut checks that a read the read endpoint never answers is read from the S3
+// API rather than waited on forever.
+func TestReadEndpointTimesOut(t *testing.T) {
+	responseTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { responseTimeout = time.Minute })
+
+	ctx := context.Background()
+	fake := newFake(t)
+	fake.put(t, "owner/name/key", []byte("hello world"))
+
+	s3Server := httptest.NewServer(fake)
+	t.Cleanup(s3Server.Close)
+
+	done := make(chan struct{})
+	readServer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-done }))
+	t.Cleanup(readServer.Close)
+	t.Cleanup(func() { close(done) })
+
+	s, err := NewStore(ctx, Config{
+		Bucket:       "bucket",
+		Endpoint:     s3Server.URL,
+		Prefix:       "owner/name",
+		ReadEndpoint: readServer.URL,
+		Region:       "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reader, _, err := s.Get(ctx, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	if data, err := io.ReadAll(reader); err != nil || string(data) != "hello world" {
+		t.Fatalf("got %q, %v, want %q", data, err, "hello world")
+	}
+}
+
 // TestDrainingBodyReadsTheRestOnClose checks that closing a body read only partway reads the rest
 // first, so an HTTP/2 stream finishes rather than being cancelled.
 func TestDrainingBodyReadsTheRestOnClose(t *testing.T) {
