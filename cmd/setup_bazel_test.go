@@ -36,12 +36,12 @@ func TestSetupBazel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "build --remote_cache=http://127.0.0.1:12321/bazel\ntry-import-if-bazel-version >=8.7.0 " + path + ".grpc\n"
+	want := "build --remote_cache=http://127.0.0.1:12321/bazel\ntry-import-if-bazel-version >=8.7.0 " + path + ".8.7.0\n"
 	if string(got) != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 
-	got, err = os.ReadFile(path + ".grpc")
+	got, err = os.ReadFile(path + ".8.7.0")
 	if err != nil {
 		t.Fatal(err)
 	}
