@@ -164,7 +164,8 @@ func outputURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-// saveOutputs saves the outputs under `key` as one zstd-compressed tar archive, each under its path.
+// saveOutputs saves the outputs under `key` as one zstd-compressed tar archive, each under its
+// path.
 func saveOutputs(ctx context.Context, httpAddress string, key string, sources []string) error {
 	for _, source := range sources {
 		if _, err := os.Lstat(source); err != nil {
@@ -393,7 +394,7 @@ func (t *tarEntries) Unread() {
 }
 
 // unpackOutput unpacks the output whose first entry is `header` into a temporary file or directory
-// in `dir`, and returns its path. A directory's entries are the ones whose names start with `prefix`.
+// in `dir`, and returns its path. A directory's entries are the ones named under `prefix`.
 func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix string) (string, error) {
 	switch header.Typeflag {
 	case tar.TypeDir:

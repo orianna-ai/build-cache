@@ -88,8 +88,8 @@ func TestRunCached(t *testing.T) {
 }
 
 // TestSaveOutput checks that a directory, with a nested executable and a symlink, and a single
-// file are stored as zstd-compressed tar archives of entries relative to the saved path, with their modes and
-// modification times to the nanosecond.
+// file are stored as zstd-compressed tar archives of entries under the saved path, with their
+// modes and modification times to the nanosecond.
 func TestSaveOutput(t *testing.T) {
 	store := memory.NewStore(memory.Config{})
 
