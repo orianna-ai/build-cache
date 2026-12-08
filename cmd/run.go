@@ -312,9 +312,9 @@ func unpackOutputs(reader io.Reader, outputs []string) error {
 
 	unpacked := make([]string, len(outputs))
 	defer func() {
-		for _, path := range unpacked {
-			if path != "" {
-				os.RemoveAll(path)
+		for _, temporary := range unpacked {
+			if temporary != "" {
+				os.RemoveAll(temporary)
 			}
 		}
 	}()
