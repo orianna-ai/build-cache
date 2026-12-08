@@ -31,7 +31,7 @@ var (
 var runCmd = &cobra.Command{
 	Use:   "run --key KEY --output PATH [--output PATH...] -- COMMAND [ARG...]",
 	Short: "Restore a command's outputs from the cache, or run the command and save its outputs",
-	Long:  "Restore the files or directories at the output paths from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its outputs under the key. Outputs are restored to the paths they were saved from. Outputs that can't be restored, or any outputs with --reset, are replaced once the command succeeds. A cache that can't be reached never fails the build: the command runs and its outputs just aren't saved. It exits with the command's status, or 0 if the outputs were restored.",
+	Long:  "Restore the files or directories at the output paths from the http cache under a key. If nothing is saved under the key, run the command, and if it succeeds, save its outputs under the key. Outputs are restored to the paths they were saved from. Outputs that can't be unpacked, or any outputs with --reset, are replaced once the command succeeds; ones that couldn't be downloaded are kept. A cache that can't be reached never fails the build: the command runs and its outputs just aren't saved. It exits with the command's status, or 0 if the outputs were restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := runCached(cmd.Context(), httpAddress, runKey, runOutputs, runReset, args, cmd.ErrOrStderr())
@@ -80,6 +80,8 @@ func runCached(
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, restoreErr)
 	}
 
+	intact := errors.Is(restoreErr, store.ErrNotFound) || errors.Is(restoreErr, errDownload)
+
 	run := exec.CommandContext(ctx, command[0], command[1:]...)
 	run.Stdin = os.Stdin
 	run.Stdout = os.Stdout
@@ -89,11 +91,11 @@ func runCached(
 		return err
 	}
 
-	if !reset && errors.Is(restoreErr, store.ErrNotFound) && outputExists(ctx, httpAddress, key) {
+	if !reset && intact && outputExists(ctx, httpAddress, key) {
 		return nil
 	}
 
-	if reset || !errors.Is(restoreErr, store.ErrNotFound) {
+	if reset || !intact {
 		if err := deleteOutput(ctx, httpAddress, key); err != nil {
 			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
 		}
@@ -104,6 +106,25 @@ func runCached(
 	}
 
 	return nil
+}
+
+// errDownload is a restore that failed before all of the saved outputs arrived, which says nothing
+// about whether they can be unpacked.
+var errDownload = errors.New("download failed")
+
+// downloadReader remembers the error that ended a download.
+type downloadReader struct {
+	reader io.Reader
+	err    error
+}
+
+func (d *downloadReader) Read(buffer []byte) (int, error) {
+	n, err := d.reader.Read(buffer)
+	if err != nil && err != io.EOF {
+		d.err = err
+	}
+
+	return n, err
 }
 
 // checkOutputs checks that no output is inside another, since restoring one would replace the other.
@@ -283,7 +304,8 @@ func packOutput(tarWriter *tar.Writer, source string, name string) error {
 }
 
 // restoreOutputs restores the outputs saved under `key` to the targets with the same paths, and
-// replaces each only once all of them are unpacked.
+// replaces each only once all of them are unpacked. It returns `errDownload` if the outputs
+// couldn't be downloaded.
 func restoreOutputs(ctx context.Context, httpAddress string, key string, targets []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -292,17 +314,29 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errDownload, err)
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusNotFound {
 		return store.ErrNotFound
 	} else if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
+		return fmt.Errorf("%w: %s", errDownload, response.Status)
 	}
 
-	zstdReader, err := zstd.NewReader(response.Body)
+	download := &downloadReader{reader: response.Body}
+
+	err = unpackOutputs(download, targets)
+	if download.err != nil {
+		return fmt.Errorf("%w: %w", errDownload, download.err)
+	}
+
+	return err
+}
+
+// unpackOutputs unpacks the archive `saveOutputs` saved from `reader` to `targets`.
+func unpackOutputs(reader io.Reader, targets []string) error {
+	zstdReader, err := zstd.NewReader(reader)
 	if err != nil {
 		return err
 	}

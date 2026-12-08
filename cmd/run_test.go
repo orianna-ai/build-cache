@@ -697,9 +697,15 @@ func TestRunCachedRejectsNestedOutputs(t *testing.T) {
 	}
 }
 
-// cutStore cuts every body off after its first byte.
+// cutStore cuts every body off after its first byte, and counts the entries put in it.
 type cutStore struct {
 	store.Store
+	puts int
+}
+
+func (s *cutStore) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	s.puts++
+	return s.Store.Put(ctx, key, body, size)
 }
 
 func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
@@ -714,7 +720,8 @@ func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, e
 	}{io.LimitReader(body, 1), body}, size, nil
 }
 
-// TestRunCachedKeepsOutputItCantDownload checks that a failed download and build don't delete the output.
+// TestRunCachedKeepsOutputItCantDownload checks that a failed download doesn't delete or replace the
+// output, whether the build then fails or succeeds.
 func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -729,7 +736,9 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cut := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: &cutStore{Store: saved}})
+	cutSaved := &cutStore{Store: saved}
+
+	cut := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: cutSaved})
 	defer cut.Close()
 
 	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", []string{output}, false, []string{"false"}, io.Discard); err == nil {
@@ -738,5 +747,13 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 
 	if _, err := saved.Stat(ctx, "http/run/key"); err != nil {
 		t.Fatalf("got %v, want the output kept", err)
+	}
+
+	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", []string{output}, false, build, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := saved.Stat(ctx, "http/run/key"); err != nil || cutSaved.puts != 0 {
+		t.Fatalf("got %v and %d puts, want the output kept", err, cutSaved.puts)
 	}
 }
