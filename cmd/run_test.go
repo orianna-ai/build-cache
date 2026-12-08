@@ -157,14 +157,14 @@ func TestSaveOutput(t *testing.T) {
 		want []string
 	}{
 		{key: "ios", want: []string{
-			"./ dir 755",
-			"./Frameworks/ dir 755",
-			"./Frameworks/Lib file 755 lib",
-			"./Info.plist file 644 plist",
-			"./Lib symlink Frameworks/Lib",
+			app + "/ dir 755",
+			app + "/Frameworks/ dir 755",
+			app + "/Frameworks/Lib file 755 lib",
+			app + "/Info.plist file 644 plist",
+			app + "/Lib symlink Frameworks/Lib",
 		}},
 		{key: "android", want: []string{
-			". file 644 apk",
+			apk + " file 644 apk",
 		}},
 	}
 
@@ -294,19 +294,22 @@ func TestRunCachedReplacesCorruptOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restored := filepath.Join(dir, "restored")
-	if err := restoreOutputs(ctx, address, "key", []string{restored}); err != nil {
+	if err := os.Remove(output); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := restoreOutputs(ctx, address, "key", []string{output}); err != nil {
 		t.Fatalf("got %v, want the corrupt output replaced", err)
 	}
 
-	if data, _ := os.ReadFile(restored); string(data) != "built\n" {
+	if data, _ := os.ReadFile(output); string(data) != "built\n" {
 		t.Fatalf("got output %q, want %q", data, "built\n")
 	}
 }
 
 // TestRestoreOutput restores stored directories and files over what's at the target path, with
-// their modes and modification times, and checks that a missing key, a corrupt download or an
-// output that reaches outside its root leaves the path alone.
+// their modes and modification times, and checks that a missing key, a corrupt download, an output
+// saved from another path or one that reaches outside its root leaves the path alone.
 func TestRestoreOutput(t *testing.T) {
 	memoryStore := memory.NewStore(memory.Config{})
 
@@ -320,29 +323,36 @@ func TestRestoreOutput(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
-	putTestOutput(t, memoryStore, "ios", []testEntry{
-		{name: "./", mode: 0o755, kind: tar.TypeDir},
-		{name: "./Frameworks/", mode: 0o755, kind: tar.TypeDir},
-		{name: "./Frameworks/Lib", mode: 0o755, kind: tar.TypeReg, contents: "lib"},
-		{name: "./Info.plist", mode: 0o644, kind: tar.TypeReg, contents: "plist"},
-		{name: "./Lib", kind: tar.TypeSymlink, link: "Frameworks/Lib"},
-	})
-	android := buildTestOutput(t, []testEntry{
-		{name: ".", mode: 0o644, kind: tar.TypeReg, contents: "apk"},
-	})
-	putTestBytes(t, memoryStore, "android", android)
+	app := filepath.Join(dir, "restored", "App.app")
+	apk := filepath.Join(dir, "restored", "app.apk")
+	escape := filepath.Join(dir, "restored", "escape")
 
-	corrupt := bytes.Clone(android)
+	putTestOutput(t, memoryStore, "ios", []testEntry{
+		{name: app + "/", mode: 0o755, kind: tar.TypeDir},
+		{name: app + "/Frameworks/", mode: 0o755, kind: tar.TypeDir},
+		{name: app + "/Frameworks/Lib", mode: 0o755, kind: tar.TypeReg, contents: "lib"},
+		{name: app + "/Info.plist", mode: 0o644, kind: tar.TypeReg, contents: "plist"},
+		{name: app + "/Lib", kind: tar.TypeSymlink, link: "Frameworks/Lib"},
+	})
+	putTestOutput(t, memoryStore, "android", []testEntry{
+		{name: apk, mode: 0o644, kind: tar.TypeReg, contents: "apk"},
+	})
+
+	corrupt := buildTestOutput(t, []testEntry{
+		{name: filepath.Join(dir, "restored", "corrupt"), mode: 0o644, kind: tar.TypeReg, contents: "apk"},
+	})
 	corrupt[len(corrupt)-8] ^= 0xff
 	putTestBytes(t, memoryStore, "corrupt", corrupt)
 
-	putTestOutput(t, memoryStore, "escape", []testEntry{
-		{name: "./", mode: 0o755, kind: tar.TypeDir},
-		{name: "./out", kind: tar.TypeSymlink, link: dir},
-		{name: "./out/escaped", mode: 0o644, kind: tar.TypeReg, contents: "escaped"},
+	putTestOutput(t, memoryStore, "elsewhere", []testEntry{
+		{name: filepath.Join(dir, "saved", "elsewhere"), mode: 0o644, kind: tar.TypeReg, contents: "apk"},
 	})
 
-	app := filepath.Join(dir, "restored", "App.app")
+	putTestOutput(t, memoryStore, "escape", []testEntry{
+		{name: escape + "/", mode: 0o755, kind: tar.TypeDir},
+		{name: escape + "/out", kind: tar.TypeSymlink, link: dir},
+		{name: escape + "/out/escaped", mode: 0o644, kind: tar.TypeReg, contents: "escaped"},
+	})
 
 	if err := os.MkdirAll(app, 0o755); err != nil {
 		t.Fatal(err)
@@ -365,8 +375,6 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v for the stale file, want it removed", err)
 	}
 
-	apk := filepath.Join(dir, "restored", "app.apk")
-
 	if err := restoreOutputs(ctx, address, "android", []string{apk}); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +385,7 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
 	}
 
-	for _, key := range []string{"missing", "corrupt", "escape"} {
+	for _, key := range []string{"missing", "corrupt", "elsewhere", "escape"} {
 		target := filepath.Join(dir, "restored", key)
 
 		if err := restoreOutputs(ctx, address, key, []string{target}); err == nil {
@@ -528,12 +536,15 @@ func TestRunCachedResets(t *testing.T) {
 		}
 	}
 
-	restored := filepath.Join(dir, "restored")
-	if err := restoreOutputs(ctx, address, "key", []string{restored}); err != nil {
+	if err := os.Remove(output); err != nil {
 		t.Fatal(err)
 	}
 
-	if data, _ := os.ReadFile(restored); string(data) != "new\n" {
+	if err := restoreOutputs(ctx, address, "key", []string{output}); err != nil {
+		t.Fatal(err)
+	}
+
+	if data, _ := os.ReadFile(output); string(data) != "new\n" {
 		t.Fatalf("got output %q, want %q", data, "new\n")
 	}
 }

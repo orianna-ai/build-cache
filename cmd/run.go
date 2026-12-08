@@ -164,9 +164,8 @@ func outputURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
-// saveOutputs saves the outputs under `key` as one zstd-compressed tar archive. A single output is
-// the archive's root, so it can be restored to any path. Several are each saved under a name made
-// from their path, which is how a restore tells them apart.
+// saveOutputs saves the outputs under `key` as one zstd-compressed tar archive, each under its path,
+// which is how a restore tells them apart.
 func saveOutputs(ctx context.Context, httpAddress string, key string, sources []string) error {
 	for _, source := range sources {
 		if _, err := os.Lstat(source); err != nil {
@@ -208,12 +207,7 @@ func packOutputs(writer io.Writer, sources []string) error {
 	tarWriter := tar.NewWriter(zstdWriter)
 
 	for _, source := range sources {
-		name := "."
-		if len(sources) > 1 {
-			name = outputName(source)
-		}
-
-		if err := packOutput(tarWriter, source, name); err != nil {
+		if err := packOutput(tarWriter, source, outputName(source)); err != nil {
 			return err
 		}
 	}
@@ -225,9 +219,9 @@ func packOutputs(writer io.Writer, sources []string) error {
 	return zstdWriter.Close()
 }
 
-// outputName is the name an output's entries are saved under when a key holds several outputs.
+// outputName is the name an output is saved under, which is its path.
 func outputName(output string) string {
-	return url.PathEscape(filepath.ToSlash(filepath.Clean(output)))
+	return filepath.ToSlash(filepath.Clean(output))
 }
 
 func packOutput(tarWriter *tar.Writer, source string, name string) error {
@@ -260,7 +254,7 @@ func packOutput(tarWriter *tar.Writer, source string, name string) error {
 			return err
 		}
 
-		header.Name = name + "/" + filepath.ToSlash(relative)
+		header.Name = strings.TrimSuffix(name, "/") + "/" + filepath.ToSlash(relative)
 		if relative == "." {
 			header.Name = name
 		}
@@ -289,7 +283,7 @@ func packOutput(tarWriter *tar.Writer, source string, name string) error {
 }
 
 // restoreOutputs restores the outputs saved under `key`, replacing each only once all of them are
-// unpacked. Several outputs are matched to the targets by path, whatever order they were saved in.
+// unpacked. They are matched to the targets by path, whatever order they were saved in.
 func restoreOutputs(ctx context.Context, httpAddress string, key string, targets []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL(httpAddress, key), nil)
 	if err != nil {
@@ -331,27 +325,20 @@ func restoreOutputs(ctx context.Context, httpAddress string, key string, targets
 			return err
 		}
 
-		index, prefix := 0, ""
-		if len(targets) > 1 {
-			name := strings.TrimSuffix(header.Name, "/")
+		name := path.Clean(header.Name)
 
-			index = slices.IndexFunc(targets, func(target string) bool {
-				return outputName(target) == name
-			})
-			if index < 0 || temporaries[index] != "" {
-				return fmt.Errorf("%q is not one of the outputs", header.Name)
-			}
-
-			prefix = name + "/"
-		} else if path.Clean(header.Name) != "." {
-			return fmt.Errorf("%q is not the root of an output", header.Name)
+		index := slices.IndexFunc(targets, func(target string) bool {
+			return outputName(target) == name
+		})
+		if index < 0 || temporaries[index] != "" {
+			return fmt.Errorf("%q is not one of the outputs", header.Name)
 		}
 
 		if err := os.MkdirAll(filepath.Dir(targets[index]), 0o755); err != nil {
 			return err
 		}
 
-		temporaries[index], err = unpackOutput(entries, header, filepath.Dir(targets[index]), prefix)
+		temporaries[index], err = unpackOutput(entries, header, filepath.Dir(targets[index]), strings.TrimSuffix(name, "/")+"/")
 		if err != nil {
 			return err
 		}
