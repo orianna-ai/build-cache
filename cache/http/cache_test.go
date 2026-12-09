@@ -88,13 +88,13 @@ func (keepingStore) Put(context.Context, string, io.Reader, int64) error {
 // and names the entry it read.
 func TestRestorePrefix(t *testing.T) {
 	s := memory.NewStore(memory.Config{Entries: map[string][]byte{
-		"http/run/snapshot-ios-20261208": []byte("old"),
-		"http/run/snapshot-ios-20261209": []byte("new"),
-		"http/run/snapshot-iosx-2026":    []byte("other"),
-		"http/run/app-1":                 []byte("app"),
+		"http/artifacts/snapshot-ios-20261208": []byte("old"),
+		"http/artifacts/snapshot-ios-20261209": []byte("new"),
+		"http/artifacts/snapshot-iosx-2026":    []byte("other"),
+		"http/artifacts/app-1":                 []byte("app"),
 	}})
 
-	if err := s.Put(context.Background(), "http/run/snapshot-ios-0-latest", strings.NewReader("latest"), 6); err != nil {
+	if err := s.Put(context.Background(), "http/artifacts/snapshot-ios-0-latest", strings.NewReader("latest"), 6); err != nil {
 		t.Fatal(err)
 	}
 
@@ -112,52 +112,52 @@ func TestRestorePrefix(t *testing.T) {
 		{
 			name:       "exact",
 			method:     http.MethodGet,
-			path:       "/run/snapshot-ios-20261208?restore-prefix=/run/snapshot-ios-",
+			path:       "/artifacts/snapshot-ios-20261208?restore-prefix=/artifacts/snapshot-ios-",
 			wantStatus: http.StatusOK,
-			wantKey:    "/run/snapshot-ios-20261208",
+			wantKey:    "/artifacts/snapshot-ios-20261208",
 			wantBody:   "old",
 		},
 		{
 			name:       "newest",
 			method:     http.MethodGet,
-			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-",
+			path:       "/artifacts/snapshot-ios-20261210?restore-prefix=/artifacts/snapshot-ios-",
 			wantStatus: http.StatusOK,
-			wantKey:    "/run/snapshot-ios-0-latest",
+			wantKey:    "/artifacts/snapshot-ios-0-latest",
 			wantBody:   "latest",
 		},
 		{
 			name:       "stored at once",
 			method:     http.MethodGet,
-			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-2026",
+			path:       "/artifacts/snapshot-ios-20261210?restore-prefix=/artifacts/snapshot-ios-2026",
 			wantStatus: http.StatusOK,
-			wantKey:    "/run/snapshot-ios-20261209",
+			wantKey:    "/artifacts/snapshot-ios-20261209",
 			wantBody:   "new",
 		},
 		{
 			name:       "head",
 			method:     http.MethodHead,
-			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-",
+			path:       "/artifacts/snapshot-ios-20261210?restore-prefix=/artifacts/snapshot-ios-",
 			wantStatus: http.StatusOK,
-			wantKey:    "/run/snapshot-ios-0-latest",
+			wantKey:    "/artifacts/snapshot-ios-0-latest",
 		},
 		{
 			name:       "next prefix",
 			method:     http.MethodGet,
-			path:       "/run/x?restore-prefix=/run/none-&restore-prefix=/run/app-",
+			path:       "/artifacts/x?restore-prefix=/artifacts/none-&restore-prefix=/artifacts/app-",
 			wantStatus: http.StatusOK,
-			wantKey:    "/run/app-1",
+			wantKey:    "/artifacts/app-1",
 			wantBody:   "app",
 		},
 		{
 			name:       "no prefix",
 			method:     http.MethodGet,
-			path:       "/run/x",
+			path:       "/artifacts/x",
 			wantStatus: http.StatusNotFound,
 		},
 		{
 			name:       "no match",
 			method:     http.MethodGet,
-			path:       "/run/x?restore-prefix=/run/none-",
+			path:       "/artifacts/x?restore-prefix=/artifacts/none-",
 			wantStatus: http.StatusNotFound,
 		},
 	}

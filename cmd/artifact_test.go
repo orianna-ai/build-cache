@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,10 +23,10 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestRunCached checks that a miss runs the command and saves its output, that a hit restores the
-// output without running the command, that a failed command saves nothing, and that an unreachable
-// cache still runs the command.
-func TestRunCached(t *testing.T) {
+// TestRestoreAndSaveCached checks that saving stores outputs under a key and leaves an entry already
+// there alone, and that restoring returns the key it restored, falling back to a restore prefix,
+// or "" on a miss or a cache that can't be reached.
+func TestRestoreAndSaveCached(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
 		Store:  memory.NewStore(memory.Config{}),
@@ -36,61 +35,61 @@ func TestRunCached(t *testing.T) {
 
 	address := strings.TrimPrefix(server.URL, "http://")
 	ctx := context.Background()
-	dir := t.TempDir()
-	output := filepath.Join(dir, "out")
-	runs := filepath.Join(dir, "runs")
+	output := filepath.Join(t.TempDir(), "out")
 
-	build := []string{"sh", "-c", `echo built > "$0" && echo run >> "$1"`, output, runs}
-
-	for range 2 {
-		if err := runCached(ctx, address, "key", nil, []string{output}, build, io.Discard); err != nil {
+	for _, data := range []string{"first", "second"} {
+		if err := os.WriteFile(output, []byte(data), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
-		if err := os.Remove(output); err != nil {
-			t.Fatal(err)
-		}
+		saveCached(ctx, address, "snapshot-1", []string{output}, io.Discard)
 	}
 
-	if err := runCached(ctx, address, "key", nil, []string{output}, build, io.Discard); err != nil {
-		t.Fatal(err)
+	if restored := restoreCached(ctx, address, "missing", nil, []string{output}, io.Discard); restored != "" {
+		t.Fatalf("got %q restored, want a miss", restored)
 	}
 
-	if data, _ := os.ReadFile(output); string(data) != "built\n" {
-		t.Fatalf("got output %q, want %q", data, "built\n")
+	if data, _ := os.ReadFile(output); string(data) != "second" {
+		t.Fatalf("got output %q, want a miss to leave it alone", data)
 	}
 
-	if data, _ := os.ReadFile(runs); string(data) != "run\n" {
-		t.Fatalf("got runs %q, want the command to run once", data)
+	saveCached(ctx, "127.0.0.1:1", "unreachable", []string{output}, io.Discard)
+
+	if restored := restoreCached(ctx, "127.0.0.1:1", "snapshot-1", nil, []string{output}, io.Discard); restored != "" {
+		t.Fatalf("got %q restored from a cache that can't be reached, want a miss", restored)
 	}
 
-	fail := []string{"sh", "-c", `echo broken > "$0"; exit 3`, filepath.Join(dir, "failed")}
-
-	var exitErr *exec.ExitError
-
-	err := runCached(ctx, address, "failed", nil, []string{filepath.Join(dir, "failed")}, fail, io.Discard)
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
-		t.Fatalf("got %v, want exit status 3", err)
+	tests := []struct {
+		name     string
+		key      string
+		prefixes []string
+		want     string
+	}{
+		{name: "exact", key: "snapshot-1", want: "snapshot-1"},
+		{name: "fallback", key: "snapshot-2", prefixes: []string{"none-", "snapshot-"}, want: "snapshot-1"},
 	}
 
-	if _, err := restoreArtifact(ctx, address, "failed", nil, []string{filepath.Join(dir, "restored")}); err == nil {
-		t.Fatal("got the failed command's output saved, want nothing saved")
-	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.Remove(output); err != nil {
+				t.Fatal(err)
+			}
 
-	unreachable := filepath.Join(dir, "unreachable")
-	if err := runCached(ctx, "127.0.0.1:1", "key", nil, []string{unreachable}, []string{"touch", unreachable}, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+			if restored := restoreCached(ctx, address, test.key, test.prefixes, []string{output}, io.Discard); restored != test.want {
+				t.Fatalf("got %q restored, want %q", restored, test.want)
+			}
 
-	if _, err := os.Stat(unreachable); err != nil {
-		t.Fatalf("got %v, want the command to run without a cache", err)
+			if data, _ := os.ReadFile(output); string(data) != "first" {
+				t.Fatalf("got output %q, want the first save kept", data)
+			}
+		})
 	}
 }
 
-// TestRunCachedRestorePrefix checks that a miss restores the output saved most recently under a
-// restore prefix, runs the command over it and saves the result under the key, and that a hit on
-// the key, even one the cache cleans, restores it without running the command.
-func TestRunCachedRestorePrefix(t *testing.T) {
+// TestRunRestoreAndSave checks what `artifact restore` and `artifact save` print and return: the
+// key restored on a hit, nothing on a miss unless --fail-on-miss is set, and an error for a key,
+// prefix or outputs they can't use.
+func TestRunRestoreAndSave(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
 		Store:  memory.NewStore(memory.Config{}),
@@ -101,51 +100,57 @@ func TestRunCachedRestorePrefix(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	output := filepath.Join(dir, "out")
-	runs := filepath.Join(dir, "runs")
 
-	build := []string{"sh", "-c", `echo built >> "$0" && echo run >> "$1"`, output, runs}
-	prefixes := []string{"missing-", "snapshot-"}
-
-	if err := runCached(ctx, address, "snapshot-1", prefixes, []string{output}, build, io.Discard); err != nil {
+	if err := os.WriteFile(output, []byte("built"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.Remove(output); err != nil {
+	if err := runSave(ctx, address, "deps-1", []string{output}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := runCached(ctx, address, "snapshot-2", prefixes, []string{output}, build, io.Discard); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name       string
+		key        string
+		prefixes   []string
+		outputs    []string
+		failOnMiss bool
+		want       string
+		wantErr    bool
+	}{
+		{name: "exact", key: "deps-1", prefixes: []string{"deps-"}, want: "deps-1\n"},
+		{name: "fallback", key: "deps-2", prefixes: []string{"none-", "deps-"}, want: "deps-1\n"},
+		{name: "miss", key: "deps-2"},
+		{name: "miss failing", key: "deps-2", failOnMiss: true, wantErr: true},
+		{name: "unclean key", key: "deps-1/", wantErr: true},
+		{name: "unclean prefix", key: "deps-1", prefixes: []string{"../deps-"}, wantErr: true},
+		{name: "nested outputs", key: "deps-1", outputs: []string{dir, output}, wantErr: true},
 	}
 
-	if data, _ := os.ReadFile(output); string(data) != "built\nbuilt\n" {
-		t.Fatalf("got output %q, want the command run over the restored output", data)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			outputs := test.outputs
+			if outputs == nil {
+				outputs = []string{output}
+			}
+
+			var stdout bytes.Buffer
+
+			err := runRestore(ctx, address, test.key, test.prefixes, outputs, test.failOnMiss, &stdout, io.Discard)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("got %v, want an error: %t", err, test.wantErr)
+			}
+
+			if stdout.String() != test.want {
+				t.Fatalf("printed %q, want %q", stdout.String(), test.want)
+			}
+		})
 	}
 
-	if err := os.Remove(output); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := runCached(ctx, address, "snapshot-2", prefixes, []string{output}, build, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-
-	if data, _ := os.ReadFile(output); string(data) != "built\nbuilt\n" {
-		t.Fatalf("got output %q, want the output saved under snapshot-2", data)
-	}
-
-	if data, _ := os.ReadFile(runs); string(data) != "run\nrun\n" {
-		t.Fatalf("got runs %q, want the command to run twice", data)
-	}
-
-	for range 2 {
-		if err := runCached(ctx, address, "deps/", prefixes, []string{output}, build, io.Discard); err != nil {
-			t.Fatal(err)
+	for _, key := range []string{"", "/deps", "deps//1"} {
+		if err := runSave(ctx, address, key, []string{output}, io.Discard); err == nil {
+			t.Fatalf("saved under key %q", key)
 		}
-	}
-
-	if data, _ := os.ReadFile(runs); string(data) != "run\nrun\nrun\n" {
-		t.Fatalf("got runs %q, want a hit on a key the cache cleans to skip the command", data)
 	}
 }
 
@@ -232,7 +237,7 @@ func TestSaveOutput(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.key, func(t *testing.T) {
-			body, _, err := store.Get(ctx, "http/run/"+test.key)
+			body, _, err := store.Get(ctx, "http/artifacts/"+test.key)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -313,47 +318,46 @@ func (s *lateStore) Put(ctx context.Context, key string, body io.Reader, size in
 	return s.Store.Put(ctx, key, body, size)
 }
 
-// TestRunCachedKeepsOutputSavedWhileRunning checks that an output another machine saved while the
-// command ran is kept, without sending another.
-func TestRunCachedKeepsOutputSavedWhileRunning(t *testing.T) {
+// TestSaveCachedKeepsOutputSavedMeanwhile checks that an output another machine saved after it was
+// looked for is kept, without sending another.
+func TestSaveCachedKeepsOutputSavedMeanwhile(t *testing.T) {
 	late := &lateStore{Store: memory.NewStore(memory.Config{
-		Entries: map[string][]byte{"http/run/key": []byte("saved")},
+		Entries: map[string][]byte{"http/artifacts/key": []byte("saved")},
 	})}
 
 	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: late})
 	defer server.Close()
 
 	output := filepath.Join(t.TempDir(), "out")
-	build := []string{"sh", "-c", `echo built > "$0"`, output}
-
-	if err := runCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", nil, []string{output}, build, io.Discard); err != nil {
+	if err := os.WriteFile(output, []byte("built\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	saveCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", []string{output}, io.Discard)
 
 	if late.puts != 0 {
 		t.Fatalf("got %d puts, want the saved output kept", late.puts)
 	}
 }
 
-// TestRunCachedRunsOverCorruptOutput checks that an output saved under a key that can't be unpacked
-// is a miss: the command runs, and the saved output is kept rather than replaced.
-func TestRunCachedRunsOverCorruptOutput(t *testing.T) {
+// TestRestoreCachedMissesCorruptOutput checks that an output saved under a key that can't be
+// unpacked is a miss that leaves the output alone.
+func TestRestoreCachedMissesCorruptOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
 		Store: memory.NewStore(memory.Config{
-			Entries: map[string][]byte{"http/run/key": []byte("corrupt")},
+			Entries: map[string][]byte{"http/artifacts/key": []byte("corrupt")},
 		}),
 	})
 	defer server.Close()
 
-	address := strings.TrimPrefix(server.URL, "http://")
-	ctx := context.Background()
-	dir := t.TempDir()
-	output := filepath.Join(dir, "out")
-
-	build := []string{"sh", "-c", `echo built > "$0"`, output}
-	if err := runCached(ctx, address, "key", nil, []string{output}, build, io.Discard); err != nil {
+	output := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(output, []byte("built\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+
+	if restored := restoreCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", nil, []string{output}, io.Discard); restored != "" {
+		t.Fatalf("got %q restored, want a miss", restored)
 	}
 
 	if data, _ := os.ReadFile(output); string(data) != "built\n" {
@@ -527,7 +531,7 @@ func putTestOutput(t *testing.T, memoryStore *memory.Store, key string, entries 
 func putTestBytes(t *testing.T, memoryStore *memory.Store, key string, output []byte) {
 	t.Helper()
 
-	err := memoryStore.Put(context.Background(), "http/run/"+key, bytes.NewReader(output), int64(len(output)))
+	err := memoryStore.Put(context.Background(), "http/artifacts/"+key, bytes.NewReader(output), int64(len(output)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,10 +574,10 @@ func assertTestFile(t *testing.T, file string, contents string, mode os.FileMode
 	assertTestModTime(t, file)
 }
 
-// TestRunCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
+// TestSaveCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
 // own path, in whatever order they are asked for, and that a key that doesn't hold exactly the
 // outputs asked for restores none of them.
-func TestRunCachedSavesEachOutput(t *testing.T) {
+func TestSaveCachedSavesEachOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
 		Store:  memory.NewStore(memory.Config{}),
@@ -589,12 +593,21 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 		filepath.Join(dir, "log"),
 	}
 
-	build := []string{"sh", "-c", `mkdir -p "$0/bin" "$1" && echo app > "$0/bin/app" && echo deps > "$1/lock" && echo log > "$2"`}
-	build = append(build, outputs...)
+	for file, data := range map[string]string{
+		filepath.Join(outputs[0], "bin", "app"): "app\n",
+		filepath.Join(outputs[1], "lock"):       "deps\n",
+		outputs[2]:                              "log\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
 
-	if err := runCached(ctx, address, "key", nil, outputs, build, io.Discard); err != nil {
-		t.Fatal(err)
+		if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+
+	saveCached(ctx, address, "key", outputs, io.Discard)
 
 	for _, output := range outputs {
 		if err := os.RemoveAll(output); err != nil {
@@ -691,25 +704,47 @@ func TestPackOutputs(t *testing.T) {
 	}
 }
 
-// TestRunCachedRejectsNestedOutputs checks that outputs inside one another are rejected before the
-// command runs, since restoring one would replace the other.
-func TestRunCachedRejectsNestedOutputs(t *testing.T) {
+// TestCheckKey checks that only clean relative paths are accepted as keys, and as prefixes with an
+// optional trailing slash.
+func TestCheckKey(t *testing.T) {
+	for _, key := range []string{"deps", "deps-abc", "deps/abc", "a.b"} {
+		if err := checkKey(key); err != nil {
+			t.Fatalf("rejected key %q: %v", key, err)
+		}
+	}
+
+	for _, key := range []string{"", ".", "..", "../x", "/x", "x/", "a//b", "a/./b", "a/../b"} {
+		if err := checkKey(key); err == nil {
+			t.Fatalf("accepted key %q", key)
+		}
+	}
+
+	for _, prefix := range []string{"deps-", "deps/", "a/b-"} {
+		if err := checkPrefix(prefix); err != nil {
+			t.Fatalf("rejected prefix %q: %v", prefix, err)
+		}
+	}
+
+	for _, prefix := range []string{"", "/", "../", "a//", "/deps-"} {
+		if err := checkPrefix(prefix); err == nil {
+			t.Fatalf("accepted prefix %q", prefix)
+		}
+	}
+}
+
+// TestCheckOutputs checks that outputs inside one another are rejected, since restoring one would
+// replace the other, and that siblings with a common prefix aren't.
+func TestCheckOutputs(t *testing.T) {
 	dir := t.TempDir()
-	ran := filepath.Join(dir, "ran")
 
 	for _, outputs := range [][]string{
 		{filepath.Join(dir, "workspace"), filepath.Join(dir, "workspace", "sub")},
 		{filepath.Join(dir, "workspace", "sub"), filepath.Join(dir, "workspace")},
 		{filepath.Join(dir, "workspace"), filepath.Join(dir, "workspace") + "/"},
 	} {
-		err := runCached(context.Background(), "127.0.0.1:1", "key", nil, outputs, []string{"touch", ran}, io.Discard)
-		if err == nil {
-			t.Fatalf("ran with outputs %q", outputs)
+		if err := checkOutputs(outputs); err == nil {
+			t.Fatalf("accepted outputs %q", outputs)
 		}
-	}
-
-	if _, err := os.Stat(ran); err == nil {
-		t.Fatal("ran the command")
 	}
 
 	siblings := []string{filepath.Join(dir, "workspace"), filepath.Join(dir, "workspace-old")}
@@ -741,39 +776,33 @@ func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, e
 	}{io.LimitReader(body, 1), body}, size, nil
 }
 
-// TestRunCachedKeepsOutputItCantDownload checks that a failed download leaves the output saved.
-func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
+// TestRestoreCachedKeepsOutputItCantDownload checks that a failed download is a miss, and that the
+// output saved under the key is kept rather than saved again.
+func TestRestoreCachedKeepsOutputItCantDownload(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	output := filepath.Join(dir, "out")
-	build := []string{"sh", "-c", `echo built > "$0"`, output}
+	output := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(output, []byte("built\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	saved := memory.NewStore(memory.Config{})
 	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
 	defer server.Close()
 
-	if err := runCached(ctx, strings.TrimPrefix(server.URL, "http://"), "key", nil, []string{output}, build, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	saveCached(ctx, strings.TrimPrefix(server.URL, "http://"), "key", []string{output}, io.Discard)
 
 	cutSaved := &cutStore{Store: saved}
 
 	cut := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: cutSaved})
 	defer cut.Close()
 
-	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", nil, []string{output}, []string{"false"}, io.Discard); err == nil {
-		t.Fatal("got no error from a command that fails")
+	if restored := restoreCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", nil, []string{output}, io.Discard); restored != "" {
+		t.Fatalf("got %q restored from a cut download, want a miss", restored)
 	}
 
-	if _, err := saved.Stat(ctx, "http/run/key"); err != nil {
-		t.Fatalf("got %v, want the output kept", err)
-	}
+	saveCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", []string{output}, io.Discard)
 
-	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", nil, []string{output}, build, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := saved.Stat(ctx, "http/run/key"); err != nil || cutSaved.puts != 0 {
+	if _, err := saved.Stat(ctx, "http/artifacts/key"); err != nil || cutSaved.puts != 0 {
 		t.Fatalf("got %v and %d puts, want the output kept", err, cutSaved.puts)
 	}
 }

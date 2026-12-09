@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -22,80 +21,70 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-var (
-	runKey             string
-	runOutputs         []string
-	runRestorePrefixes []string
-)
-
-var runCmd = &cobra.Command{
-	Use:   "run --key KEY [--restore-prefix PREFIX...] --output PATH [--output PATH...] -- COMMAND [ARG...]",
-	Short: "Restore a command's outputs from the cache, or run the command and save its outputs",
-	Long:  "Restore the outputs saved under the key, or run the command and save them. If nothing is saved under the key, the outputs saved most recently under a restore prefix are restored before the command runs. A cache that can't be reached never fails the build. It exits with the command's status, or 0 if the outputs were restored from the key.",
-	Args:  cobra.MinimumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		err := runCached(cmd.Context(), httpAddress, runKey, runRestorePrefixes, runOutputs, args, cmd.ErrOrStderr())
-
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			cmd.SilenceErrors = true
-		}
-
-		return err
-	},
+var artifactCmd = &cobra.Command{
+	Use:   "artifact",
+	Short: "Save and restore outputs under a key",
+	Long:  "Save outputs under a key and restore them, falling back to the outputs saved most recently under a prefix. A cache that can't be reached never fails the build.",
 }
 
 func init() {
-	rootCmd.AddCommand(runCmd)
-
-	runCmd.Flags().StringVar(&runKey, "key", "", "key the outputs are saved under")
-	runCmd.Flags().StringArrayVar(&runOutputs, "output", nil, "file or directory the command outputs, repeated for each one")
-	runCmd.Flags().StringArrayVar(&runRestorePrefixes, "restore-prefix", nil, "key prefix to restore the outputs saved most recently under if there are none under the key, repeated for each one in the order to try them")
-
-	cobra.CheckErr(runCmd.MarkFlagRequired("key"))
-	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
+	rootCmd.AddCommand(artifactCmd)
 }
 
-// runCached restores `outputs` from the entry at `key`, or runs `command` and saves them there if
-// it succeeds and there's no entry yet. If there's no entry at `key`, it first restores `outputs`
-// from the entry stored most recently under the first of `restorePrefixes` that has one. Failing to
-// reach the cache, or an entry that doesn't unpack, is only reported to `stderr`, so it never fails
-// the build.
-func runCached(
+// restoreCached restores `outputs` from the entry at `key`, or if there's none, the entry stored
+// most recently under the first of `restorePrefixes` that has one, and returns the key it restored.
+// It returns "" if there's nothing to restore, or if restoring fails, which is only reported to
+// `stderr`.
+func restoreCached(
 	ctx context.Context,
 	httpAddress string,
 	key string,
 	restorePrefixes []string,
 	outputs []string,
-	command []string,
 	stderr io.Writer,
-) error {
-	if err := checkOutputs(outputs); err != nil {
-		return err
-	}
-
-	exact, err := restoreArtifact(ctx, httpAddress, key, restorePrefixes, outputs)
-	if err == nil && exact {
-		return nil
-	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+) string {
+	restored, err := restoreArtifact(ctx, httpAddress, key, restorePrefixes, outputs)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, err)
 	}
 
-	run := exec.CommandContext(ctx, command[0], command[1:]...)
-	run.Stdin = os.Stdin
-	run.Stdout = os.Stdout
-	run.Stderr = os.Stderr
-
-	if err := run.Run(); err != nil {
-		return err
+	if err != nil {
+		return ""
 	}
 
+	return restored
+}
+
+// saveCached saves `outputs` at `key`, unless there's already an entry there. Failing to save is
+// only reported to `stderr`.
+func saveCached(ctx context.Context, httpAddress string, key string, outputs []string, stderr io.Writer) {
 	if artifactExists(ctx, httpAddress, key) {
-		return nil
+		return
 	}
 
 	if err := saveArtifact(ctx, httpAddress, key, outputs); err != nil {
 		fmt.Fprintf(stderr, "build-cache: failed to save %s: %v\n", key, err)
+	}
+}
+
+// artifactsPath is the path in the HTTP cache that outputs are saved under.
+const artifactsPath = "/artifacts/"
+
+// checkKey fails unless `key` is a clean relative path, which the cache stores under exactly that
+// name.
+func checkKey(key string) error {
+	if key == "" || key == "." || key == ".." || strings.HasPrefix(key, "../") || path.IsAbs(key) ||
+		path.Clean(key) != key {
+		return fmt.Errorf("%q isn't a clean relative path", key)
+	}
+
+	return nil
+}
+
+// checkPrefix fails unless `prefix` is a clean relative path, optionally followed by a slash.
+func checkPrefix(prefix string) error {
+	if err := checkKey(strings.TrimSuffix(prefix, "/")); err != nil {
+		return fmt.Errorf("%q isn't a clean relative path", prefix)
 	}
 
 	return nil
@@ -138,7 +127,7 @@ func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 
 // artifactURL is the URL of the entry at `key` in the HTTP cache at `httpAddress`.
 func artifactURL(httpAddress string, key string) string {
-	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
+	return "http://" + httpAddress + artifactsPath + url.PathEscape(key)
 }
 
 // saveArtifact streams `outputs` to the entry at `key` as they're packed, without writing the
@@ -263,18 +252,18 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 }
 
 // restoreArtifact replaces `outputs` with the ones in the entry at `key`, or if there's none, the
-// entry stored most recently under the first of `restorePrefixes` that has one, and reports whether
-// it restored the entry at `key`. It returns `store.ErrNotFound` if there's no entry to restore.
+// entry stored most recently under the first of `restorePrefixes` that has one, and returns the key
+// it restored. It returns `store.ErrNotFound` if there's no entry to restore.
 func restoreArtifact(
 	ctx context.Context,
 	httpAddress string,
 	key string,
 	restorePrefixes []string,
 	outputs []string,
-) (bool, error) {
+) (string, error) {
 	query := url.Values{}
 	for _, prefix := range restorePrefixes {
-		query.Add("restore-prefix", "/run/"+prefix)
+		query.Add("restore-prefix", artifactsPath+prefix)
 	}
 
 	address := artifactURL(httpAddress, key)
@@ -284,27 +273,28 @@ func restoreArtifact(
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusNotFound {
-		return false, store.ErrNotFound
+		return "", store.ErrNotFound
 	} else if response.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("failed to restore %s: %s", key, response.Status)
+		return "", fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
-	// The cache names the entry by its cleaned path, and one that doesn't name it ignores the
-	// prefixes, so its hit is the entry at `key`.
-	header := response.Header.Get("Build-Cache-Key")
-	exact := header == "" || header == path.Clean("/run/"+key)
+	// A cache that doesn't name the entry ignores the prefixes, so its hit is the entry at `key`.
+	restored := key
+	if header := response.Header.Get("Build-Cache-Key"); header != "" {
+		restored = strings.TrimPrefix(header, artifactsPath)
+	}
 
-	return exact, unpackOutputs(response.Body, outputs)
+	return restored, unpackOutputs(response.Body, outputs)
 }
 
 // unpackOutputs unpacks every output in the archive next to where it goes, and only once all of
