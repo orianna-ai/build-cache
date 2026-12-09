@@ -33,7 +33,6 @@ type Store interface {
 
 // PutOptions are the settings `Put` stores an entry with. The zero value is the store's default.
 type PutOptions struct {
-	// CacheControl is the `Cache-Control` header the entry is served with by a store that serves
-	// its entries over HTTP.
+	// CacheControl is the `Cache-Control` header the entry is served with over HTTP.
 	CacheControl string
 }
