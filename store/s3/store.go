@@ -222,8 +222,6 @@ func (s *Store) exists(ctx context.Context, key string) bool {
 // API, because the read endpoint can only read objects.
 func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
-		// The bucket's keys start with `root`, which isn't `s.key(prefix)` because cleaning that
-		// would drop a trailing slash from `prefix` and list keys outside it.
 		root := s.key("")
 		if root != "" {
 			root += "/"
