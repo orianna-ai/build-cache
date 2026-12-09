@@ -58,44 +58,30 @@ nohup build-cache serve s3 --bucket my-build-cache >build-cache.log 2>&1 &
 build-cache ready --wait
 ```
 
-Restore outputs saved under a key, or save them:
+Restore a build's outputs from the cache, or build them and save them:
 
 ```sh
+key="deps-$(git rev-parse HEAD)"
+
 # restore, falling back to the outputs saved most recently under a prefix
-build-cache artifact restore \
-  --key "deps-$(git rev-parse HEAD)" \
-  --restore-prefix deps- \
-  --output DerivedData
-
-# save, unless something is already saved under the key
-build-cache artifact save \
-  --key "deps-$(git rev-parse HEAD)" \
-  --output DerivedData
-```
-
-`artifact run` does both around a command: it restores, runs the command unless the key hit, and saves:
-
-```sh
-# single output
-build-cache artifact run \
+restored=$(build-cache artifact restore \
   --key "$key" \
-  --output build/MyApp.app \
-  -- build_my_app
-
-# multiple outputs
-build-cache artifact run \
-  --key "$key" \
-  --output DerivedData \
-  --output node_modules \
-  -- build_my_app
-
-# fallback keys
-build-cache artifact run \
-  --key "deps-$(git rev-parse HEAD)" \
   --restore-prefix deps- \
   --output DerivedData \
-  -- build_my_app
+  --output node_modules)
+
+# build and save, unless the key itself was restored
+if [ "$restored" != "$key" ]; then
+  build_my_app
+  build-cache artifact save \
+    --key "$key" \
+    --output DerivedData \
+    --output node_modules
+fi
 ```
+
+Outputs are saved in one tar archive, each under its path, so they are restored to the paths they
+were saved from. `save` leaves alone a key that something is already saved under.
 
 Export metrics with OpenTelemetry's standard environment variables:
 
