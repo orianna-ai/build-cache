@@ -395,7 +395,7 @@ func TestPutRetriesFailedUploads(t *testing.T) {
 
 // TestPutUploadsLargeStreamsInParts checks that a large body of unknown size is uploaded in parts
 // while it's still being written, that a throttled part is retried, and that the parts make up the
-// object.
+// object with the `Cache-Control` the Put asked for.
 func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 	s, fake := newFakeS3(t)
 	fake.partsSent = make(chan struct{}, 1)
@@ -409,7 +409,7 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- s.Put(context.Background(), "key", reader, -1, store.PutOptions{})
+		done <- s.Put(context.Background(), "key", reader, -1, store.PutOptions{CacheControl: "no-store"})
 	}()
 
 	wait := func(event <-chan error, failure string) {
@@ -452,6 +452,18 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 
 	if got, _ := fake.object("owner/name/key"); !bytes.Equal(got, want) {
 		t.Fatalf("got %d bytes, want the %d bytes written", len(got), len(want))
+	}
+
+	output, err := s.s3Client.HeadObject(context.Background(), &awss3.HeadObjectInput{
+		Bucket: aws.String("bucket"),
+		Key:    aws.String("owner/name/key"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := aws.ToString(output.CacheControl); got != "no-store" {
+		t.Fatalf("got Cache-Control %q, want no-store", got)
 	}
 }
 
