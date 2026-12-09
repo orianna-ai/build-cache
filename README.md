@@ -66,14 +66,14 @@ build-cache run \
   --output build/MyApp.app \
   -- build_my_app
 
-# Multiple outputs
+# multiple outputs
 build-cache run \
   --key "$key" \
   --output DerivedData \
   --output node_modules \
   -- build_my_app
 
-# Fallback keys
+# fallback keys
 build-cache run \
   --key "deps-$(git rev-parse HEAD)" \
   --restore-prefix deps- \
