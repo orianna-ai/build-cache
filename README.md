@@ -62,20 +62,12 @@ Cache a command's output under a key, or restore it if it's already cached:
 
 ```sh
 build-cache run --key "$key" --output build/MyApp.app -- build_my_app
-```
 
-A key can hold several outputs. Outputs are saved in one tar archive, each under its path, so they
-are restored to the paths they were saved from:
-
-```sh
+# Multiple outputs, saved in one archive and restored to the paths they were saved from
 build-cache run --key "$key" --output DerivedData --output node_modules -- build_my_app
-```
 
-If nothing is saved under the key, `--restore-prefix` restores the outputs saved most recently
-under a key that starts with it, then runs the command over them and saves the result under the
-key. Repeat it to try several prefixes in order:
-
-```sh
+# Fallback keys: on a miss, restore the outputs saved most recently under a prefix, then run the
+# command over them and save the result under the key
 build-cache run --key "deps-$(git rev-parse HEAD)" --restore-prefix deps- --output DerivedData -- build_my_app
 ```
 
