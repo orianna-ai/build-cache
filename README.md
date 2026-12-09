@@ -81,7 +81,7 @@ build-cache run \
   --output DerivedData \
   -- build_my_app
 
-# restore only, exiting 1 on a miss
+# restore only
 build-cache run \
   --key "$key" \
   --output DerivedData \
