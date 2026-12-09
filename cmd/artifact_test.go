@@ -86,6 +86,74 @@ func TestRestoreAndSaveCached(t *testing.T) {
 	}
 }
 
+// TestRunRestoreAndSave checks what `artifact restore` and `artifact save` print and return: the
+// key restored on a hit, nothing on a miss unless --fail-on-miss is set, and an error for a key,
+// prefix or outputs they can't use.
+func TestRunRestoreAndSave(t *testing.T) {
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: slog.New(slog.DiscardHandler),
+		Store:  memory.NewStore(memory.Config{}),
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+	output := filepath.Join(dir, "out")
+
+	if err := os.WriteFile(output, []byte("built"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runSave(ctx, address, "deps-1", []string{output}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name       string
+		key        string
+		prefixes   []string
+		outputs    []string
+		failOnMiss bool
+		want       string
+		wantErr    bool
+	}{
+		{name: "exact", key: "deps-1", prefixes: []string{"deps-"}, want: "deps-1\n"},
+		{name: "fallback", key: "deps-2", prefixes: []string{"none-", "deps-"}, want: "deps-1\n"},
+		{name: "miss", key: "deps-2"},
+		{name: "miss failing", key: "deps-2", failOnMiss: true, wantErr: true},
+		{name: "unclean key", key: "deps-1/", wantErr: true},
+		{name: "unclean prefix", key: "deps-1", prefixes: []string{"../deps-"}, wantErr: true},
+		{name: "nested outputs", key: "deps-1", outputs: []string{dir, output}, wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			outputs := test.outputs
+			if outputs == nil {
+				outputs = []string{output}
+			}
+
+			var stdout bytes.Buffer
+
+			err := runRestore(ctx, address, test.key, test.prefixes, outputs, test.failOnMiss, &stdout, io.Discard)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("got %v, want an error: %t", err, test.wantErr)
+			}
+
+			if stdout.String() != test.want {
+				t.Fatalf("printed %q, want %q", stdout.String(), test.want)
+			}
+		})
+	}
+
+	for _, key := range []string{"", "/deps", "deps//1"} {
+		if err := runSave(ctx, address, key, []string{output}, io.Discard); err == nil {
+			t.Fatalf("saved under key %q", key)
+		}
+	}
+}
+
 // TestSaveOutput checks that a directory, with a nested executable and a symlink, and a single
 // file are stored as zstd-compressed tar archives of entries under the saved path, with their
 // modes and modification times to the nanosecond.

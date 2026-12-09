@@ -61,6 +61,8 @@ build-cache ready --wait
 Restore a build's outputs from the cache, or build them and save them:
 
 ```sh
+set -e
+
 key="deps-$(git rev-parse HEAD)"
 
 # restore, falling back to the outputs saved most recently under a prefix

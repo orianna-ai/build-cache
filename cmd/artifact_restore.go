@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 )
@@ -19,28 +21,16 @@ var restoreCmd = &cobra.Command{
 	Long:  "Restore the outputs saved under the key, or if there are none, the outputs saved most recently under the first restore prefix that has any, and print the key restored. A miss, or a cache that can't be reached, leaves the outputs alone and exits 0, unless --fail-on-miss is set.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := checkKey(restoreKey); err != nil {
-			return err
-		}
-
-		for _, prefix := range restoreRestorePrefixes {
-			if err := checkPrefix(prefix); err != nil {
-				return err
-			}
-		}
-
-		if err := checkOutputs(restoreOutputs); err != nil {
-			return err
-		}
-
-		restored := restoreCached(cmd.Context(), httpAddress, restoreKey, restoreRestorePrefixes, restoreOutputs, cmd.ErrOrStderr())
-		if restored != "" {
-			fmt.Fprintln(cmd.OutOrStdout(), restored)
-		} else if restoreFailOnMiss {
-			return fmt.Errorf("nothing to restore for %s", restoreKey)
-		}
-
-		return nil
+		return runRestore(
+			cmd.Context(),
+			httpAddress,
+			restoreKey,
+			restoreRestorePrefixes,
+			restoreOutputs,
+			restoreFailOnMiss,
+			cmd.OutOrStdout(),
+			cmd.ErrOrStderr(),
+		)
 	},
 }
 
@@ -54,4 +44,41 @@ func init() {
 
 	cobra.CheckErr(restoreCmd.MarkFlagRequired("key"))
 	cobra.CheckErr(restoreCmd.MarkFlagRequired("output"))
+}
+
+// runRestore checks `key`, `restorePrefixes` and `outputs`, then restores `outputs` and prints the key
+// it restored to `stdout`. A miss prints nothing, and fails only if `failOnMiss` is set; failing to
+// restore is reported to `stderr` and counts as a miss.
+func runRestore(
+	ctx context.Context,
+	httpAddress string,
+	key string,
+	restorePrefixes []string,
+	outputs []string,
+	failOnMiss bool,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+
+	for _, prefix := range restorePrefixes {
+		if err := checkPrefix(prefix); err != nil {
+			return err
+		}
+	}
+
+	if err := checkOutputs(outputs); err != nil {
+		return err
+	}
+
+	restored := restoreCached(ctx, httpAddress, key, restorePrefixes, outputs, stderr)
+	if restored != "" {
+		fmt.Fprintln(stdout, restored)
+	} else if failOnMiss {
+		return fmt.Errorf("nothing to restore for %s", key)
+	}
+
+	return nil
 }
