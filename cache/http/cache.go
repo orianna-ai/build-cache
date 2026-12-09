@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -22,6 +23,11 @@ import (
 // Turborepo's remote cache, so one cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
 // store error is a `502 Bad Gateway`, which clients report and then build without the cache,
 // except Nx, which fails the task.
+//
+// Like GitHub Actions' and CircleCI's caches, a read can fall back to the newest entry under a
+// prefix when there's none at its path: each `restore-prefix` query parameter is tried in turn, and
+// the newest entry under it is the last in byte order. A hit names the entry it read in its
+// `Build-Cache-Key` header.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
 	Logger *slog.Logger
@@ -90,17 +96,22 @@ func (c *Cache) serve(writer http.ResponseWriter, request *http.Request) error {
 		return c.Store.Delete(request.Context(), key)
 
 	case http.MethodGet:
-		return c.get(writer, request, key)
+		return c.restore(request, key, func(key string) error {
+			return c.get(writer, request, key)
+		})
 
 	case http.MethodHead:
-		size, err := c.Store.Stat(request.Context(), key)
-		if err != nil {
-			return err
-		}
+		return c.restore(request, key, func(key string) error {
+			size, err := c.Store.Stat(request.Context(), key)
+			if err != nil {
+				return err
+			}
 
-		writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+			writer.Header().Set("Build-Cache-Key", strings.TrimPrefix(key, "http"))
+			writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 
-		return nil
+			return nil
+		})
 
 	case http.MethodPut:
 		return c.put(request, key)
@@ -122,6 +133,49 @@ func (c *Cache) warn(request *http.Request, err error) {
 	)
 }
 
+// restore reads the entry at `key` with `read`, or if there's none, the newest entry under each of
+// the request's `restore-prefix` query parameters in turn, until one is there.
+func (c *Cache) restore(request *http.Request, key string, read func(key string) error) error {
+	err := read(key)
+
+	for _, prefix := range request.URL.Query()["restore-prefix"] {
+		if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+
+		var newest string
+		if newest, err = c.newest(request.Context(), prefix); err == nil {
+			err = read(newest)
+		}
+	}
+
+	return err
+}
+
+// newest returns the last key in byte order under the request path `prefix`, or
+// `store.ErrNotFound` if there's none.
+func (c *Cache) newest(ctx context.Context, prefix string) (string, error) {
+	key := path.Join("http", path.Clean("/"+prefix))
+	if strings.HasSuffix(prefix, "/") || key == "http" {
+		key += "/"
+	}
+
+	newest := ""
+	for listed, err := range c.Store.List(ctx, key) {
+		if err != nil {
+			return "", err
+		}
+
+		newest = listed
+	}
+
+	if newest == "" {
+		return "", store.ErrNotFound
+	}
+
+	return newest, nil
+}
+
 // get streams the entry at `key` to the response. Once the first byte has been written the status
 // can't change, so an error after that is only logged and the client sees a short body.
 func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key string) error {
@@ -131,6 +185,7 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 	}
 	defer body.Close()
 
+	writer.Header().Set("Build-Cache-Key", strings.TrimPrefix(key, "http"))
 	writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	writer.Header().Set("Content-Type", "application/octet-stream")
 
