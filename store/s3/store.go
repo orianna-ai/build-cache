@@ -116,23 +116,14 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return err
 }
 
-// maxReadEndpointSize is the size of the largest object read from the read endpoint. Cloudflare
-// doesn't cache larger ones, so they gain nothing from it and are read faster through the S3 API.
-var maxReadEndpointSize int64 = 512 << 20
-
-// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads an object
-// of up to `maxReadEndpointSize` from the read endpoint in one request. A larger object, or any
-// object if there's no read endpoint or it fails, is read from the S3 API, where a large object is
-// downloaded in byte ranges, several at a time, as it's read.
+// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads from the
+// read endpoint, and if there's no read endpoint or it fails, from the S3 API. Either way, a large
+// object is downloaded in byte ranges, several at a time, as it's read.
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	if s.config.ReadEndpoint != "" {
-		body, size, err := s.read(ctx, http.MethodGet, key)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && size <= maxReadEndpointSize) {
+		body, size, err := s.readRanges(ctx, key)
+		if err == nil || errors.Is(err, store.ErrNotFound) {
 			return body, size, err
-		}
-
-		if err == nil {
-			body.Close()
 		}
 	}
 
@@ -257,18 +248,7 @@ func (s *Store) Stat(ctx context.Context, key string) (int64, error) {
 // read requests the object at `key` from the read endpoint. A `404 Not Found` is
 // `store.ErrNotFound`, and any other failure is an error the caller falls back to the S3 API on.
 func (s *Store) read(ctx context.Context, method string, key string) (io.ReadCloser, int64, error) {
-	location := s.config.ReadEndpoint + (&url.URL{Path: "/" + s.key(key)}).EscapedPath()
-
-	request, err := http.NewRequestWithContext(ctx, method, location, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	for name, value := range s.config.ReadHeaders {
-		request.Header.Set(name, value)
-	}
-
-	response, err := s.readClient.Do(request)
+	response, err := s.request(ctx, method, key, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -285,8 +265,29 @@ func (s *Store) read(ctx context.Context, method string, key string) (io.ReadClo
 
 	default:
 		body.Close()
-		return nil, 0, fmt.Errorf("%s %s: %s", method, location, response.Status)
+		return nil, 0, fmt.Errorf("%s %s: %s", method, response.Request.URL, response.Status)
 	}
+}
+
+// request sends a request for the object at `key` to the read endpoint, with the read headers and
+// `header`.
+func (s *Store) request(ctx context.Context, method string, key string, header http.Header) (*http.Response, error) {
+	location := s.config.ReadEndpoint + (&url.URL{Path: "/" + s.key(key)}).EscapedPath()
+
+	request, err := http.NewRequestWithContext(ctx, method, location, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	for name, values := range header {
+		request.Header[name] = values
+	}
+
+	for name, value := range s.config.ReadHeaders {
+		request.Header.Set(name, value)
+	}
+
+	return s.readClient.Do(request)
 }
 
 // drainingBody reads up to 256 KiB of what's left of a response before closing it, as Go's HTTP

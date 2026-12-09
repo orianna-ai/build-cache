@@ -3,11 +3,12 @@ package s3
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -458,11 +459,18 @@ func TestGetDownloadsLargeObjectsInRanges(t *testing.T) {
 type fakeReadEndpoint struct {
 	key      string
 	s3       *fakeS3
+	mutex    sync.Mutex
 	requests int
+	ranges   int
 }
 
 func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	f.mutex.Lock()
 	f.requests++
+	if request.Header.Get("Range") != "" {
+		f.ranges++
+	}
+	f.mutex.Unlock()
 
 	if request.Header.Get("x-build-cache-key") != f.key {
 		writer.WriteHeader(http.StatusForbidden)
@@ -475,11 +483,8 @@ func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 		return
 	}
 
-	writer.Header().Set("Content-Length", strconv.Itoa(len(object)))
-
-	if request.Method == http.MethodGet {
-		_, _ = writer.Write(object)
-	}
+	writer.Header().Set("ETag", fmt.Sprintf("%q", fmt.Sprintf("%x", sha256.Sum256(object))))
+	http.ServeContent(writer, request, "", time.Time{}, bytes.NewReader(object))
 }
 
 func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEndpoint) {
@@ -544,19 +549,18 @@ func TestReadEndpoint(t *testing.T) {
 	}
 }
 
-// TestReadEndpointSkipsLargeObjects checks that an object larger than `maxReadEndpointSize` is
-// downloaded through the S3 API in byte ranges rather than from the read endpoint.
-func TestReadEndpointSkipsLargeObjects(t *testing.T) {
-	ctx := context.Background()
+// TestReadEndpointReadsLargeObjectsInRanges checks that an object larger than `readPartSize` is
+// read from the read endpoint in byte ranges that make up the object.
+func TestReadEndpointReadsLargeObjectsInRanges(t *testing.T) {
 	s, fake, read := newFakeReadEndpoint(t, "secret")
 
-	defer func(size int64) { maxReadEndpointSize = size }(maxReadEndpointSize)
-	maxReadEndpointSize = 1 << 20
+	defer func(size int64) { readPartSize = size }(readPartSize)
+	readPartSize = 1 << 20
 
-	want := bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16)
+	want := append(bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16), "tail"...)
 	fake.put(t, "owner/name/key", want)
 
-	body, size, err := s.Get(ctx, "key")
+	body, size, err := s.Get(context.Background(), "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,12 +575,51 @@ func TestReadEndpointSkipsLargeObjects(t *testing.T) {
 		t.Fatalf("got %d bytes (size %d), want the %d bytes stored", len(got), size, len(want))
 	}
 
-	if fake.ranges < 2 {
-		t.Fatalf("got %d range requests, want the object downloaded in several", fake.ranges)
+	if read.ranges != 21 || fake.ranges != 0 {
+		t.Fatalf("got %d range requests to the read endpoint and %d to S3, want 21 and 0", read.ranges, fake.ranges)
 	}
+}
 
-	if read.requests != 1 {
-		t.Fatalf("got %d requests to the read endpoint, want 1", read.requests)
+// TestReadEndpointStopsAtAChangedObject checks that a large object replaced while it's read fails
+// the read rather than mixing the two objects' bytes.
+func TestReadEndpointStopsAtAChangedObject(t *testing.T) {
+	s, fake, _ := newFakeReadEndpoint(t, "secret")
+
+	defer func(size int64) { readPartSize = size }(readPartSize)
+	readPartSize = 256 << 10
+
+	fake.put(t, "owner/name/key", bytes.Repeat([]byte("a"), 10<<20))
+
+	body, _, err := s.Get(context.Background(), "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+
+	fake.put(t, "owner/name/key", bytes.Repeat([]byte("b"), 10<<20))
+
+	got, err := io.ReadAll(body)
+	if !errors.Is(err, errObjectChanged) {
+		t.Fatalf("read %d bytes of a replaced object and got %v, want errObjectChanged", len(got), err)
+	}
+}
+
+// TestReadEndpointReadsEmptyObjects checks that an empty object, whose first range can't be
+// satisfied, reads as empty.
+func TestReadEndpointReadsEmptyObjects(t *testing.T) {
+	s, fake, _ := newFakeReadEndpoint(t, "secret")
+
+	fake.put(t, "owner/name/key", nil)
+
+	body, size, err := s.Get(context.Background(), "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+
+	got, err := io.ReadAll(body)
+	if err != nil || len(got) != 0 || size != 0 {
+		t.Fatalf("got %d bytes (size %d), %v, want an empty object", len(got), size, err)
 	}
 }
 
