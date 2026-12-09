@@ -58,17 +58,29 @@ nohup build-cache serve s3 --bucket my-build-cache >build-cache.log 2>&1 &
 build-cache ready --wait
 ```
 
-Cache a command's output under a key, or restore it if it's already cached:
+Restore a build's outputs from the cache, or build them and save them:
 
 ```sh
-build-cache run --key "$key" --output build/MyApp.app -- build_my_app
-```
+set -e
 
-A key can hold several outputs. Outputs are saved in one tar archive, each under its path, so they
-are restored to the paths they were saved from:
+key="deps-$(git rev-parse HEAD)"
 
-```sh
-build-cache run --key "$key" --output DerivedData --output node_modules -- build_my_app
+# restore, falling back to the outputs saved most recently under a prefix
+restored=$(build-cache artifact restore \
+  --key "$key" \
+  --restore-prefix deps- \
+  --output DerivedData \
+  --output node_modules)
+
+# build and save, unless the key itself was restored
+if [ "$restored" != "$key" ]; then
+  build_my_app
+
+  build-cache artifact save \
+    --key "$key" \
+    --output DerivedData \
+    --output node_modules
+fi
 ```
 
 Export metrics with OpenTelemetry's standard environment variables:

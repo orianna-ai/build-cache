@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -174,13 +175,50 @@ func TestStore(t *testing.T) {
 	if !bytes.Equal(data, []byte("hello world")) || size != 11 {
 		t.Fatalf("got %q (%d bytes), want %q", data, size, "hello world")
 	}
+}
 
-	if err := s.Delete(ctx, "key"); err != nil {
-		t.Fatal(err)
+// TestList checks that List yields the keys under its prefix, without the store's own prefix.
+// Neither a prefix ending in a slash nor the store's prefix may match keys that only share their
+// start.
+func TestList(t *testing.T) {
+	ctx := context.Background()
+	s, fake := newFakeS3(t)
+
+	fake.put(t, "owner/name-2/run/a", []byte("other"))
+
+	before := time.Now().Truncate(time.Second)
+
+	keys := []string{"http/a", "run/a", "run/b", "run/c", "runner"}
+	for _, key := range keys {
+		if err := s.Put(ctx, key, strings.NewReader(key), int64(len(key))); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("got %v from get after delete, want store.ErrNotFound", err)
+	for prefix, want := range map[string][]string{
+		"run/": {"run/a", "run/b", "run/c"},
+		"run":  {"run/a", "run/b", "run/c", "runner"},
+		"":     keys,
+		"none": nil,
+	} {
+		var got []string
+		for entry, err := range s.List(ctx, prefix) {
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if entry.Modified.Before(before) {
+				t.Fatalf("got %s modified at %v, before it was put at %v", entry.Key, entry.Modified, before)
+			}
+
+			got = append(got, entry.Key)
+		}
+
+		slices.Sort(got)
+
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %q listing %q, want %q", got, prefix, want)
+		}
 	}
 }
 

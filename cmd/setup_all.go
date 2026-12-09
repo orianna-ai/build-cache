@@ -24,6 +24,7 @@ func init() {
 	setupCmd.AddCommand(setupAllCmd)
 }
 
+// setupAll sets up every build tool, and returns their shell code together.
 func setupAll(bazelAddress string, httpAddress string, llvmSocket string) (string, error) {
 	setups := []func() (string, error){
 		func() (string, error) { return setupBazel(bazelAddress, httpAddress) },

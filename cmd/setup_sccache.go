@@ -26,6 +26,8 @@ func init() {
 	setupCmd.AddCommand(setupSccacheCmd)
 }
 
+// setupSccache writes an sccache config that points it at the HTTP cache, and returns the shell
+// code that points sccache at it and Cargo at sccache.
 func setupSccache(httpAddress string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

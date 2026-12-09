@@ -22,6 +22,7 @@ type keyValueService struct {
 	*Cache
 }
 
+// GetValue returns the ids of the objects a compilation produced.
 func (k *keyValueService) GetValue(
 	ctx context.Context,
 	request *keyvaluev1.GetValueRequest,
@@ -46,6 +47,7 @@ func (k *keyValueService) GetValue(
 	}, nil
 }
 
+// PutValue records the ids of the objects a compilation produced.
 func (k *keyValueService) PutValue(
 	ctx context.Context,
 	request *keyvaluev1.PutValueRequest,
@@ -66,6 +68,7 @@ func (k *keyValueService) PutValue(
 	return &keyvaluev1.PutValueResponse{}, nil
 }
 
+// get reads and decodes the value at `key`.
 func (k *keyValueService) get(ctx context.Context, key []byte) (*keyvaluev1.Value, error) {
 	body, _, err := k.Store.Get(ctx, valueKey(key))
 	if err != nil {
@@ -86,6 +89,7 @@ func (k *keyValueService) get(ctx context.Context, key []byte) (*keyvaluev1.Valu
 	return value, nil
 }
 
+// valueKey is the key a value is stored under.
 func valueKey(key []byte) string {
 	return "llvm/kv/" + hex.EncodeToString(key)
 }

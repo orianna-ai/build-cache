@@ -42,6 +42,7 @@ func parseId(value []byte) (casId, error) {
 	return casId(hash), nil
 }
 
+// String is the `llvmcas://<hex>` form LLVM writes an id in.
 func (i casId) String() string {
 	return idPrefix + hex.EncodeToString(i[:])
 }
@@ -53,14 +54,13 @@ func (i casId) String() string {
 // An object is stored exactly the way LLVM hashes it: the number of references, each reference's
 // hash, the size of the data, and then the data, with every number a little-endian `uint64`. Its
 // id is the BLAKE3 hash of what's stored, so every object is checked against its id as it's read
-// back, and a corrupt one is an error rather than a wrong compilation. Objects are immutable, so a
-// corrupt one would never be replaced, and it's deleted when it's found instead, so that the next
-// build to produce it stores it again.
+// back, and a corrupt one is an error rather than a wrong compilation.
 type casService struct {
 	casv1.UnimplementedCASDBServiceServer
 	*Cache
 }
 
+// Get returns an object's data and references.
 func (c *casService) Get(
 	ctx context.Context,
 	request *casv1.CASGetRequest,
@@ -93,6 +93,7 @@ func (c *casService) Get(
 	}, nil
 }
 
+// Load returns an object's data, without its references.
 func (c *casService) Load(
 	ctx context.Context,
 	request *casv1.CASLoadRequest,
@@ -116,6 +117,7 @@ func (c *casService) Load(
 	}, nil
 }
 
+// Put stores an object with references, and returns its id.
 func (c *casService) Put(
 	ctx context.Context,
 	request *casv1.CASPutRequest,
@@ -142,6 +144,7 @@ func (c *casService) Put(
 	}, nil
 }
 
+// Save stores an object without references, and returns its id.
 func (c *casService) Save(
 	ctx context.Context,
 	request *casv1.CASSaveRequest,
@@ -171,8 +174,7 @@ func (c *casService) load(
 	defer body.Close()
 
 	if size < headerSize(0) {
-		err := fmt.Errorf("%s is corrupt: %d bytes", id, size)
-		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
+		return nil, nil, fmt.Errorf("%s is corrupt: %d bytes", id, size)
 	}
 
 	hasher := blake3.New()
@@ -184,8 +186,7 @@ func (c *casService) load(
 	}
 
 	if count > uint64(size)/hashSize || headerSize(int(count)) > size {
-		err := fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
-		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
+		return nil, nil, fmt.Errorf("%s is corrupt: %d references in %d bytes", id, count, size)
 	}
 
 	references := make([]casId, count)
@@ -199,8 +200,7 @@ func (c *casService) load(
 	}
 
 	if headerSize(len(references))+int64(dataSize) != size {
-		err := fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
-		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
+		return nil, nil, fmt.Errorf("%s is corrupt: %d bytes of data in %d bytes", id, dataSize, size)
 	}
 
 	blob, err := c.read(reader, int64(dataSize), writeToDisk)
@@ -213,8 +213,7 @@ func (c *casService) load(
 			os.Remove(path)
 		}
 
-		err := fmt.Errorf("%s is corrupt: its contents don't match its id", id)
-		return nil, nil, errors.Join(err, c.Store.Delete(ctx, objectKey(id)))
+		return nil, nil, fmt.Errorf("%s is corrupt: its contents don't match its id", id)
 	}
 
 	return references, blob, nil
@@ -319,6 +318,7 @@ type objectReader struct {
 	data   io.ReaderAt
 }
 
+// ReadAt reads from the header, the data, or both, as `offset` and the length of `p` span them.
 func (r objectReader) ReadAt(p []byte, offset int64) (int, error) {
 	n := 0
 
@@ -351,10 +351,12 @@ func headerSize(references int) int64 {
 	return 8 + int64(references)*hashSize + 8
 }
 
+// objectKey is the key an object is stored under.
 func objectKey(id casId) string {
 	return "llvm/cas/" + hex.EncodeToString(id[:])
 }
 
+// casGetError is a `Get` response that reports `err` to Xcode.
 func casGetError(err error) *casv1.CASGetResponse {
 	return &casv1.CASGetResponse{
 		Contents: &casv1.CASGetResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
@@ -362,6 +364,7 @@ func casGetError(err error) *casv1.CASGetResponse {
 	}
 }
 
+// casLoadError is a `Load` response that reports `err` to Xcode.
 func casLoadError(err error) *casv1.CASLoadResponse {
 	return &casv1.CASLoadResponse{
 		Contents: &casv1.CASLoadResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
@@ -369,12 +372,14 @@ func casLoadError(err error) *casv1.CASLoadResponse {
 	}
 }
 
+// casPutError is a `Put` response that reports `err` to Xcode.
 func casPutError(err error) *casv1.CASPutResponse {
 	return &casv1.CASPutResponse{
 		Contents: &casv1.CASPutResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
 	}
 }
 
+// casSaveError is a `Save` response that reports `err` to Xcode.
 func casSaveError(err error) *casv1.CASSaveResponse {
 	return &casv1.CASSaveResponse{
 		Contents: &casv1.CASSaveResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},

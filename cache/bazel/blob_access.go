@@ -40,6 +40,7 @@ type blobAccess[T any] struct {
 	capabilities *executionv2.CacheCapabilities
 }
 
+// GetCapabilities tells Bazel what the cache supports, and that it speaks API versions 2.0 to 2.3.
 func (b *blobAccess[T]) GetCapabilities(
 	ctx context.Context,
 	instanceName digest.InstanceName,
@@ -51,8 +52,8 @@ func (b *blobAccess[T]) GetCapabilities(
 	}, nil
 }
 
-// Get treats an entry the store fails to read as a miss, so the build does the work rather than
-// fail, and deletes one that isn't what its name says.
+// Get treats an entry the store fails to read, or that isn't what its name says, as a miss, so the
+// build does the work rather than fail.
 func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error) {
 	var none T
 
@@ -72,11 +73,7 @@ func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error
 
 	value, err := b.coder.Decode(data, digest)
 	if err != nil {
-		b.logger.Warn("deleting corrupt entry", slog.String("key", key), slog.Any("error", err))
-
-		if err := b.store.Delete(ctx, key); err != nil {
-			b.logger.Warn("failed to delete corrupt entry", slog.String("key", key), slog.Any("error", err))
-		}
+		b.logger.Warn("corrupt entry", slog.String("key", key), slog.Any("error", err))
 
 		return none, status.Error(codes.NotFound, "not found")
 	}
@@ -84,6 +81,7 @@ func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error
 	return value, nil
 }
 
+// Put stores `value` under its digest, and reports a store that fails as unavailable.
 func (b *blobAccess[T]) Put(ctx context.Context, digest digest.Digest, value T) error {
 	key, err := b.key(digest)
 	if err != nil {
@@ -140,7 +138,7 @@ func (b *blobAccess[T]) FindMissing(ctx context.Context, digests digest.Set) (di
 	return missing.Build(), nil
 }
 
-// key only takes a SHA-256 digest, the one kind the cache tells Bazel it takes.
+// key is the key `digest` is stored under. It only takes SHA-256, the one digest the cache offers.
 func (b *blobAccess[T]) key(digest digest.Digest) (string, error) {
 	if digest.GetDigestFunction().GetEnumValue() != executionv2.DigestFunction_SHA256 {
 		return "", status.Errorf(codes.InvalidArgument, "%s is not a SHA-256 digest", digest)
@@ -149,6 +147,7 @@ func (b *blobAccess[T]) key(digest digest.Digest) (string, error) {
 	return b.prefix + digest.GetHashString(), nil
 }
 
+// read reads the whole entry at `key`.
 func (b *blobAccess[T]) read(ctx context.Context, key string) ([]byte, error) {
 	body, _, err := b.store.Get(ctx, key)
 	if err != nil {

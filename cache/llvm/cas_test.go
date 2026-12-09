@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -16,7 +15,6 @@ import (
 	"github.com/zeebo/blake3"
 
 	casv1 "github.com/orianna-ai/build-cache/api/compilation_cache_service/cas/v1"
-	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
@@ -276,8 +274,8 @@ func TestCASMissing(t *testing.T) {
 	}
 }
 
-// TestCASCorrupt checks that an object whose stored bytes don't hash to its id is an error, that
-// it's deleted, so it can be stored again, and that no file is left behind for it.
+// TestCASCorrupt checks that an object whose stored bytes don't hash to its id is an error, and that
+// no file is left behind for it.
 func TestCASCorrupt(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -314,14 +312,9 @@ func TestCASCorrupt(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			corrupted := test.corrupt(stored)
-			if err := cas.Store.Delete(ctx, objectKey(id)); err != nil {
-				t.Fatal(err)
-			}
-
-			if err := cas.Store.Put(ctx, objectKey(id), bytes.NewReader(corrupted), int64(len(corrupted))); err != nil {
-				t.Fatal(err)
-			}
+			cas.Store = memory.NewStore(memory.Config{
+				Entries: map[string][]byte{objectKey(id): test.corrupt(stored)},
+			})
 
 			got, err := cas.Load(ctx, &casv1.CASLoadRequest{CasId: saved.GetCasId(), WriteToDisk: true})
 			if err != nil {
@@ -334,10 +327,6 @@ func TestCASCorrupt(t *testing.T) {
 
 			if files, _ := os.ReadDir(cas.TempDir); len(files) != 0 {
 				t.Fatalf("got %d files left behind, want 0", len(files))
-			}
-
-			if _, err := cas.Store.Stat(ctx, objectKey(id)); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("got %v, want the corrupt object deleted", err)
 			}
 		})
 	}

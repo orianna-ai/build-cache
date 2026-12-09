@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -22,88 +21,76 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-var (
-	runKey     string
-	runOutputs []string
-	runReset   bool
-)
-
-var runCmd = &cobra.Command{
-	Use:   "run --key KEY --output PATH [--output PATH...] -- COMMAND [ARG...]",
-	Short: "Restore a command's outputs from the cache, or run the command and save its outputs",
-	Long:  "Restore the outputs saved under the key, or run the command and save them. A cache that can't be reached never fails the build. It exits with the command's status, or 0 if the outputs were restored.",
-	Args:  cobra.MinimumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		err := runCached(cmd.Context(), httpAddress, runKey, runOutputs, runReset, args, cmd.ErrOrStderr())
-
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			cmd.SilenceErrors = true
-		}
-
-		return err
-	},
+var artifactCmd = &cobra.Command{
+	Use:   "artifact",
+	Short: "Save and restore outputs under a key",
+	Long:  "Save outputs under a key and restore them, falling back to the outputs saved most recently under a prefix. A cache that can't be reached never fails the build.",
 }
 
 func init() {
-	rootCmd.AddCommand(runCmd)
-
-	runCmd.Flags().StringVar(&runKey, "key", "", "key the outputs are saved under")
-	runCmd.Flags().StringArrayVar(&runOutputs, "output", nil, "file or directory the command outputs, repeated for each one")
-	runCmd.Flags().BoolVar(&runReset, "reset", false, "run the command and replace the outputs saved under the key")
-
-	cobra.CheckErr(runCmd.MarkFlagRequired("key"))
-	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
+	rootCmd.AddCommand(artifactCmd)
 }
 
-func runCached(
+// restoreCached restores `outputs` from the entry at `key`, or if there's none, the entry stored
+// most recently under the first of `restorePrefixes` that has one, and returns the key it restored.
+// It returns "" if there's nothing to restore, or if restoring fails, which is only reported to
+// `stderr`.
+func restoreCached(
 	ctx context.Context,
 	httpAddress string,
 	key string,
+	restorePrefixes []string,
 	outputs []string,
-	reset bool,
-	command []string,
 	stderr io.Writer,
-) error {
-	if err := checkOutputs(outputs); err != nil {
-		return err
+) string {
+	restored, err := restoreArtifact(ctx, httpAddress, key, restorePrefixes, outputs)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, err)
 	}
 
-	corrupt, restoreErr := false, store.ErrNotFound
-	if !reset {
-		corrupt, restoreErr = restoreArtifact(ctx, httpAddress, key, outputs)
+	if err != nil {
+		return ""
 	}
 
-	if restoreErr == nil {
-		return nil
-	} else if !errors.Is(restoreErr, store.ErrNotFound) {
-		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, restoreErr)
-	}
+	return restored
+}
 
-	run := exec.CommandContext(ctx, command[0], command[1:]...)
-	run.Stdin = os.Stdin
-	run.Stdout = os.Stdout
-	run.Stderr = os.Stderr
-
-	if err := run.Run(); err != nil {
-		return err
-	}
-
-	if reset || corrupt {
-		if err := deleteArtifact(ctx, httpAddress, key); err != nil {
-			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
-		}
-	} else if artifactExists(ctx, httpAddress, key) {
-		return nil
+// saveCached saves `outputs` at `key`, unless there's already an entry there. Failing to save is
+// only reported to `stderr`.
+func saveCached(ctx context.Context, httpAddress string, key string, outputs []string, stderr io.Writer) {
+	if artifactExists(ctx, httpAddress, key) {
+		return
 	}
 
 	if err := saveArtifact(ctx, httpAddress, key, outputs); err != nil {
 		fmt.Fprintf(stderr, "build-cache: failed to save %s: %v\n", key, err)
 	}
+}
+
+// artifactsPath is the path in the HTTP cache that outputs are saved under.
+const artifactsPath = "/artifacts/"
+
+// checkKey fails unless `key` is a clean relative path, which the cache stores under exactly that
+// name.
+func checkKey(key string) error {
+	if key == "" || key == "." || key == ".." || strings.HasPrefix(key, "../") || path.IsAbs(key) ||
+		path.Clean(key) != key {
+		return fmt.Errorf("%q isn't a clean relative path", key)
+	}
 
 	return nil
 }
 
+// checkPrefix fails unless `prefix` is a clean relative path, optionally followed by a slash.
+func checkPrefix(prefix string) error {
+	if err := checkKey(strings.TrimSuffix(prefix, "/")); err != nil {
+		return fmt.Errorf("%q isn't a clean relative path", prefix)
+	}
+
+	return nil
+}
+
+// checkOutputs fails if one output is inside another, since restoring one would replace the other.
 func checkOutputs(outputs []string) error {
 	for i, output := range outputs {
 		for _, other := range outputs[i+1:] {
@@ -122,25 +109,7 @@ func checkOutputs(outputs []string) error {
 	return nil
 }
 
-func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, artifactURL(httpAddress, key), nil)
-	if err != nil {
-		return err
-	}
-
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	response.Body.Close()
-
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("failed to delete %s: %s", key, response.Status)
-	}
-
-	return nil
-}
-
+// artifactExists reports whether there's an entry at `key`, treating a failed request as none.
 func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	request, err := http.NewRequestWithContext(ctx, http.MethodHead, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -156,10 +125,13 @@ func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	return response.StatusCode == http.StatusOK
 }
 
+// artifactURL is the URL of the entry at `key` in the HTTP cache at `httpAddress`.
 func artifactURL(httpAddress string, key string) string {
-	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
+	return "http://" + httpAddress + artifactsPath + url.PathEscape(key)
 }
 
+// saveArtifact streams `outputs` to the entry at `key` as they're packed, without writing the
+// archive to disk first.
 func saveArtifact(ctx context.Context, httpAddress string, key string, outputs []string) error {
 	for _, output := range outputs {
 		if _, err := os.Lstat(output); err != nil {
@@ -192,6 +164,7 @@ func saveArtifact(ctx context.Context, httpAddress string, key string, outputs [
 	return nil
 }
 
+// packOutputs writes `outputs` to `writer` as a zstd-compressed tar archive.
 func packOutputs(writer io.Writer, outputs []string) error {
 	zstdWriter, err := zstd.NewWriter(writer, zstd.WithEncoderLevel(zstd.SpeedFastest))
 	if err != nil {
@@ -213,10 +186,13 @@ func packOutputs(writer io.Writer, outputs []string) error {
 	return zstdWriter.Close()
 }
 
+// outputName is the name an output is archived under, which unpacking matches it by.
 func outputName(output string) string {
 	return filepath.ToSlash(filepath.Clean(output))
 }
 
+// packOutput archives the file or directory `output` under `name`, keeping its permissions,
+// modification times and symlinks.
 func packOutput(tarWriter *tar.Writer, output string, name string) error {
 	return filepath.WalkDir(output, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -275,34 +251,55 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 	})
 }
 
-func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) (corrupt bool, err error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)
+// restoreArtifact replaces `outputs` with the ones in the entry at `key`, or if there's none, the
+// entry stored most recently under the first of `restorePrefixes` that has one, and returns the key
+// it restored. It returns `store.ErrNotFound` if there's no entry to restore.
+func restoreArtifact(
+	ctx context.Context,
+	httpAddress string,
+	key string,
+	restorePrefixes []string,
+	outputs []string,
+) (string, error) {
+	query := url.Values{}
+	for _, prefix := range restorePrefixes {
+		query.Add("restore-prefix", artifactsPath+prefix)
+	}
+
+	address := artifactURL(httpAddress, key)
+	if len(query) > 0 {
+		address += "?" + query.Encode()
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusNotFound {
-		return false, store.ErrNotFound
+		return "", store.ErrNotFound
 	} else if response.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("failed to restore %s: %s", key, response.Status)
+		return "", fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
-	err = unpackOutputs(response.Body, outputs)
-	if err == nil {
-		return false, nil
+	// A cache that doesn't name the entry ignores the prefixes, so its hit is the entry at `key`.
+	restored := key
+	if header := response.Header.Get("Build-Cache-Key"); header != "" {
+		restored = strings.TrimPrefix(header, artifactsPath)
 	}
 
-	_, downloadErr := io.Copy(io.Discard, response.Body)
-
-	return downloadErr == nil, err
+	return restored, unpackOutputs(response.Body, outputs)
 }
 
+// unpackOutputs unpacks every output in the archive next to where it goes, and only once all of
+// them have unpacked moves each into place, so an archive that fails to unpack leaves the outputs
+// as they were.
 func unpackOutputs(reader io.Reader, outputs []string) error {
 	zstdReader, err := zstd.NewReader(reader)
 	if err != nil {
@@ -378,6 +375,7 @@ type tarEntries struct {
 	unread bool
 }
 
+// Next returns the next entry, or the last one again if it was unread.
 func (t *tarEntries) Next() (*tar.Header, error) {
 	if t.unread {
 		t.unread = false
@@ -391,10 +389,13 @@ func (t *tarEntries) Next() (*tar.Header, error) {
 	return header, err
 }
 
+// Unread makes the next `Next` return the entry the last one returned.
 func (t *tarEntries) Unread() {
 	t.unread = true
 }
 
+// unpackOutput unpacks the file or directory `header` starts into a temporary path in `dir`, and
+// returns that path. A directory's entries are those that follow it under `prefix`.
 func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix string) (string, error) {
 	switch header.Typeflag {
 	case tar.TypeDir:
@@ -433,6 +434,9 @@ func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix st
 	}
 }
 
+// unpackDirectory unpacks the entries under `prefix` into `dir`, which none of them can escape. It
+// sets each directory's permissions and modification time last, since a read-only directory can't
+// be unpacked into and unpacking into one changes its modification time.
 func unpackDirectory(entries *tarEntries, dir string, rootHeader *tar.Header, prefix string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -498,6 +502,7 @@ func unpackDirectory(entries *tarEntries, dir string, rootHeader *tar.Header, pr
 	return nil
 }
 
+// writeFile writes `contents` to `file` with the permissions in `header`, and closes it.
 func writeFile(file *os.File, header *tar.Header, contents io.Reader) error {
 	_, err := io.Copy(file, contents)
 

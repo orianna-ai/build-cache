@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/url"
 	"path"
@@ -107,15 +108,6 @@ func configureTransport(transport *http.Transport, config Config) {
 	transport.ResponseHeaderTimeout = time.Minute
 }
 
-// Delete deletes the object at `key`, if there is one.
-func (s *Store) Delete(ctx context.Context, key string) error {
-	_, err := s.s3Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
-		Bucket: aws.String(s.config.Bucket),
-		Key:    aws.String(s.key(key)),
-	})
-	return err
-}
-
 // Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads from the
 // read endpoint, and if there's no read endpoint or it fails, from the S3 API. Either way, a large
 // object is downloaded in byte ranges, several at a time, as it's read.
@@ -182,6 +174,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	return current.err
 }
 
+// put uploads `body` to `key` unless the bucket already has an object there.
 func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64) error {
 	if s.exists(ctx, key) {
 		return nil
@@ -215,6 +208,40 @@ func (s *Store) exists(ctx context.Context, key string) bool {
 	})
 
 	return err == nil
+}
+
+// List yields the objects whose keys start with `prefix`, listed through the S3 API.
+func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, error] {
+	return func(yield func(store.Entry, error) bool) {
+		root := s.key("")
+		if root != "" {
+			root += "/"
+		}
+
+		pages := awss3.NewListObjectsV2Paginator(s.s3Client, &awss3.ListObjectsV2Input{
+			Bucket: aws.String(s.config.Bucket),
+			Prefix: aws.String(root + prefix),
+		})
+
+		for pages.HasMorePages() {
+			page, err := pages.NextPage(ctx)
+			if err != nil {
+				yield(store.Entry{}, err)
+				return
+			}
+
+			for _, object := range page.Contents {
+				entry := store.Entry{
+					Key:      strings.TrimPrefix(aws.ToString(object.Key), root),
+					Modified: aws.ToTime(object.LastModified),
+				}
+
+				if !yield(entry, nil) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // Stat returns the size of the object at `key`, or `store.ErrNotFound` if there's none.
@@ -298,12 +325,14 @@ type drainingBody struct {
 	io.ReadCloser
 }
 
+// Close drains up to 256 KiB of the response, then closes it.
 func (b drainingBody) Close() error {
 	_, _ = io.CopyN(io.Discard, b.ReadCloser, 256<<10)
 
 	return b.ReadCloser.Close()
 }
 
+// key is the bucket key for the store key `key`, under the configured prefix.
 func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
 }

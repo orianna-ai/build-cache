@@ -23,6 +23,7 @@ func init() {
 	setupCmd.AddCommand(setupTurboCmd)
 }
 
+// setupTurbo returns the shell code that points Turborepo at the HTTP cache.
 func setupTurbo(httpAddress string) (string, error) {
 	return fmt.Sprintf(`
 [ -n "${TURBO_API:-}" ] || export TURBO_API='http://%s/turbo'
