@@ -81,9 +81,6 @@ if [ "$restored" != "$key" ]; then
 fi
 ```
 
-Outputs are saved in one tar archive, each under its path, so they are restored to the paths they
-were saved from. `save` leaves alone a key that something is already saved under.
-
 Export metrics with OpenTelemetry's standard environment variables:
 
 ```sh
