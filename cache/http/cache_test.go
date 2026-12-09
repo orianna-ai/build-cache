@@ -83,6 +83,122 @@ func (keepingStore) Put(context.Context, string, io.Reader, int64) error {
 	return nil
 }
 
+// TestRestorePrefix checks that a read with no entry at its path falls back to the entry stored
+// most recently under each `restore-prefix` in turn, or the last key among those stored at once,
+// and names the entry it read.
+func TestRestorePrefix(t *testing.T) {
+	s := memory.NewStore(memory.Config{Entries: map[string][]byte{
+		"http/run/snapshot-ios-20261208": []byte("old"),
+		"http/run/snapshot-ios-20261209": []byte("new"),
+		"http/run/snapshot-iosx-2026":    []byte("other"),
+		"http/run/app-1":                 []byte("app"),
+	}})
+
+	if err := s.Put(context.Background(), "http/run/snapshot-ios-0-latest", strings.NewReader("latest"), 6); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(&Cache{Logger: slog.New(slog.DiscardHandler), Store: s})
+	defer server.Close()
+
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		wantStatus int
+		wantKey    string
+		wantBody   string
+	}{
+		{
+			name:       "exact",
+			method:     http.MethodGet,
+			path:       "/run/snapshot-ios-20261208?restore-prefix=/run/snapshot-ios-",
+			wantStatus: http.StatusOK,
+			wantKey:    "/run/snapshot-ios-20261208",
+			wantBody:   "old",
+		},
+		{
+			name:       "newest",
+			method:     http.MethodGet,
+			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-",
+			wantStatus: http.StatusOK,
+			wantKey:    "/run/snapshot-ios-0-latest",
+			wantBody:   "latest",
+		},
+		{
+			name:       "stored at once",
+			method:     http.MethodGet,
+			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-2026",
+			wantStatus: http.StatusOK,
+			wantKey:    "/run/snapshot-ios-20261209",
+			wantBody:   "new",
+		},
+		{
+			name:       "head",
+			method:     http.MethodHead,
+			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-",
+			wantStatus: http.StatusOK,
+			wantKey:    "/run/snapshot-ios-0-latest",
+		},
+		{
+			name:       "next prefix",
+			method:     http.MethodGet,
+			path:       "/run/x?restore-prefix=/run/none-&restore-prefix=/run/app-",
+			wantStatus: http.StatusOK,
+			wantKey:    "/run/app-1",
+			wantBody:   "app",
+		},
+		{
+			name:       "no prefix",
+			method:     http.MethodGet,
+			path:       "/run/x",
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "no match",
+			method:     http.MethodGet,
+			path:       "/run/x?restore-prefix=/run/none-",
+			wantStatus: http.StatusNotFound,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request, err := http.NewRequest(test.method, server.URL+test.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if response.StatusCode != test.wantStatus {
+				t.Fatalf("got status %d, want %d", response.StatusCode, test.wantStatus)
+			}
+
+			if test.wantStatus != http.StatusOK {
+				return
+			}
+
+			if key := response.Header.Get("Build-Cache-Key"); key != test.wantKey {
+				t.Fatalf("got key %q, want %q", key, test.wantKey)
+			}
+
+			if string(body) != test.wantBody {
+				t.Fatalf("got body %q, want %q", body, test.wantBody)
+			}
+		})
+	}
+}
+
 // TestPutReadsSkippedBody checks that a put the store skips still reads the whole request body.
 func TestPutReadsSkippedBody(t *testing.T) {
 	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: keepingStore{}}
