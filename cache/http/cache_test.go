@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"iter"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -103,6 +104,10 @@ func (failingStore) Delete(context.Context, string) error { return errUnreachabl
 
 func (failingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
 	return nil, 0, errUnreachable
+}
+
+func (failingStore) List(context.Context, string) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) { yield("", errUnreachable) }
 }
 
 func (failingStore) Put(context.Context, string, io.Reader, int64) error { return errUnreachable }
