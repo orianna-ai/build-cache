@@ -46,7 +46,7 @@ var runCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(runCmd)
+	artifactCmd.AddCommand(runCmd)
 
 	runCmd.Flags().StringVar(&runKey, "key", "", "key the outputs are saved under")
 	runCmd.Flags().StringArrayVar(&runOutputs, "output", nil, "file or directory the command outputs, repeated for each one")

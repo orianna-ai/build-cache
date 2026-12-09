@@ -35,7 +35,7 @@ var restoreCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(restoreCmd)
+	artifactCmd.AddCommand(restoreCmd)
 
 	restoreCmd.Flags().StringVar(&restoreKey, "key", "", "key the outputs are saved under")
 	restoreCmd.Flags().StringArrayVar(&restoreOutputs, "output", nil, "file or directory to restore, repeated for each one")

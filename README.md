@@ -62,35 +62,35 @@ Restore outputs saved under a key, or save them:
 
 ```sh
 # restore, falling back to the outputs saved most recently under a prefix
-build-cache restore \
+build-cache artifact restore \
   --key "deps-$(git rev-parse HEAD)" \
   --restore-prefix deps- \
   --output DerivedData
 
 # save, unless something is already saved under the key
-build-cache save \
+build-cache artifact save \
   --key "deps-$(git rev-parse HEAD)" \
   --output DerivedData
 ```
 
-`run` does both around a command: it restores, runs the command unless the key hit, and saves:
+`artifact run` does both around a command: it restores, runs the command unless the key hit, and saves:
 
 ```sh
 # single output
-build-cache run \
+build-cache artifact run \
   --key "$key" \
   --output build/MyApp.app \
   -- build_my_app
 
 # multiple outputs
-build-cache run \
+build-cache artifact run \
   --key "$key" \
   --output DerivedData \
   --output node_modules \
   -- build_my_app
 
 # fallback keys
-build-cache run \
+build-cache artifact run \
   --key "deps-$(git rev-parse HEAD)" \
   --restore-prefix deps- \
   --output DerivedData \

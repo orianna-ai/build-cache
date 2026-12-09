@@ -26,7 +26,7 @@ var saveCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(saveCmd)
+	artifactCmd.AddCommand(saveCmd)
 
 	saveCmd.Flags().StringVar(&saveKey, "key", "", "key to save the outputs under")
 	saveCmd.Flags().StringArrayVar(&saveOutputs, "output", nil, "file or directory to save, repeated for each one")
