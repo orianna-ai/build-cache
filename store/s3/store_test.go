@@ -457,11 +457,13 @@ func TestGetDownloadsLargeObjectsInRanges(t *testing.T) {
 // requests whose `x-build-cache-key` header is `key`, and rejects the rest with a 403 like a WAF
 // rule.
 type fakeReadEndpoint struct {
-	key      string
-	s3       *fakeS3
-	mutex    sync.Mutex
-	requests int
-	ranges   int
+	key string
+	// ignoreIfMatch ignores If-Match headers, as Cloudflare does.
+	ignoreIfMatch bool
+	s3            *fakeS3
+	mutex         sync.Mutex
+	requests      int
+	ranges        int
 }
 
 func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -481,6 +483,10 @@ func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 	if !found {
 		writer.WriteHeader(http.StatusNotFound)
 		return
+	}
+
+	if f.ignoreIfMatch {
+		request.Header.Del("If-Match")
 	}
 
 	writer.Header().Set("ETag", fmt.Sprintf("%q", fmt.Sprintf("%x", sha256.Sum256(object))))
@@ -581,9 +587,19 @@ func TestReadEndpointReadsLargeObjectsInRanges(t *testing.T) {
 }
 
 // TestReadEndpointStopsAtAChangedObject checks that a large object replaced while it's read fails
-// the read rather than mixing the two objects' bytes.
+// the read rather than mixing the two objects' bytes, whether or not the read endpoint honors
+// If-Match.
 func TestReadEndpointStopsAtAChangedObject(t *testing.T) {
-	s, fake, _ := newFakeReadEndpoint(t, "secret")
+	for _, ignoreIfMatch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ignoreIfMatch=%t", ignoreIfMatch), func(t *testing.T) {
+			testReadEndpointStopsAtAChangedObject(t, ignoreIfMatch)
+		})
+	}
+}
+
+func testReadEndpointStopsAtAChangedObject(t *testing.T, ignoreIfMatch bool) {
+	s, fake, read := newFakeReadEndpoint(t, "secret")
+	read.ignoreIfMatch = ignoreIfMatch
 
 	defer func(size int64) { readPartSize = size }(readPartSize)
 	readPartSize = 256 << 10

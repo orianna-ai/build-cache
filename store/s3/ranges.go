@@ -109,6 +109,10 @@ func (s *Store) readRange(ctx context.Context, key string, etag string, start in
 	}
 	defer output.Body.Close()
 
+	if aws.ToString(output.ETag) != etag {
+		return nil, fmt.Errorf("bytes %d-%d: %w", start, end, errObjectChanged)
+	}
+
 	return readPart(output.Body, start, end)
 }
 
@@ -124,7 +128,9 @@ func (s *Store) readRangeFromReadEndpoint(ctx context.Context, key string, etag 
 	body := drainingBody{response.Body}
 	defer body.Close()
 
-	if response.StatusCode == http.StatusPreconditionFailed {
+	// Cloudflare ignores If-Match, so a changed object shows in the response's ETag rather than a
+	// 412 from the read endpoint.
+	if response.StatusCode == http.StatusPreconditionFailed || (response.StatusCode == http.StatusPartialContent && response.Header.Get("ETag") != etag) {
 		return nil, fmt.Errorf("GET %s bytes %d-%d: %w", response.Request.URL, start, end, errObjectChanged)
 	} else if response.StatusCode != http.StatusPartialContent {
 		return nil, fmt.Errorf("GET %s bytes %d-%d: %s", response.Request.URL, start, end, response.Status)
