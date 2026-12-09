@@ -15,6 +15,10 @@ var saveCmd = &cobra.Command{
 	Long:  "Save the outputs under the key, unless something is already saved there. A cache that can't be reached never fails the build.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkKey(saveKey); err != nil {
+			return err
+		}
+
 		if err := checkOutputs(saveOutputs); err != nil {
 			return err
 		}

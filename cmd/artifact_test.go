@@ -66,7 +66,6 @@ func TestRestoreAndSaveCached(t *testing.T) {
 		want     string
 	}{
 		{name: "exact", key: "snapshot-1", want: "snapshot-1"},
-		{name: "cleaned", key: "snapshot-1/", want: "snapshot-1"},
 		{name: "fallback", key: "snapshot-2", prefixes: []string{"none-", "snapshot-"}, want: "snapshot-1"},
 	}
 
@@ -634,6 +633,34 @@ func TestPackOutputs(t *testing.T) {
 	want := []string{outputName(outputs[0]) + "/", outputName(outputs[0]) + "/file", outputName(outputs[1])}
 	if !slices.Equal(names, want) {
 		t.Fatalf("got entries %q, want %q", names, want)
+	}
+}
+
+// TestCheckKey checks that only clean relative paths are accepted as keys, and as prefixes with an
+// optional trailing slash.
+func TestCheckKey(t *testing.T) {
+	for _, key := range []string{"deps", "deps-abc", "deps/abc", "a.b"} {
+		if err := checkKey(key); err != nil {
+			t.Fatalf("rejected key %q: %v", key, err)
+		}
+	}
+
+	for _, key := range []string{"", ".", "..", "../x", "/x", "x/", "a//b", "a/./b", "a/../b"} {
+		if err := checkKey(key); err == nil {
+			t.Fatalf("accepted key %q", key)
+		}
+	}
+
+	for _, prefix := range []string{"deps-", "deps/", "a/b-"} {
+		if err := checkPrefix(prefix); err != nil {
+			t.Fatalf("rejected prefix %q: %v", prefix, err)
+		}
+	}
+
+	for _, prefix := range []string{"", "/", "../", "a//", "/deps-"} {
+		if err := checkPrefix(prefix); err == nil {
+			t.Fatalf("accepted prefix %q", prefix)
+		}
 	}
 }
 

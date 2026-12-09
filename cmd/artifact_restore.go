@@ -19,6 +19,16 @@ var restoreCmd = &cobra.Command{
 	Long:  "Restore the outputs saved under the key, or if there are none, the outputs saved most recently under the first restore prefix that has any, and print the key restored. A miss, or a cache that can't be reached, leaves the outputs alone and exits 0, unless --fail-on-miss is set.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkKey(restoreKey); err != nil {
+			return err
+		}
+
+		for _, prefix := range restoreRestorePrefixes {
+			if err := checkPrefix(prefix); err != nil {
+				return err
+			}
+		}
+
 		if err := checkOutputs(restoreOutputs); err != nil {
 			return err
 		}

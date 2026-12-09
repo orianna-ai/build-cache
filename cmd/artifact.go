@@ -32,9 +32,9 @@ func init() {
 }
 
 // restoreCached restores `outputs` from the entry at `key`, or if there's none, the entry stored
-// most recently under the first of `restorePrefixes` that has one, and returns the key it restored
-// as `cacheKey` names it. It returns "" if there's nothing to restore, or if restoring fails, which
-// is only reported to `stderr`.
+// most recently under the first of `restorePrefixes` that has one, and returns the key it restored.
+// It returns "" if there's nothing to restore, or if restoring fails, which is only reported to
+// `stderr`.
 func restoreCached(
 	ctx context.Context,
 	httpAddress string,
@@ -70,9 +70,24 @@ func saveCached(ctx context.Context, httpAddress string, key string, outputs []s
 // artifactsPath is the path in the HTTP cache that outputs are saved under.
 const artifactsPath = "/artifacts/"
 
-// cacheKey is `key` as the HTTP cache names it, with its path cleaned.
-func cacheKey(key string) string {
-	return strings.TrimPrefix(path.Clean(artifactsPath+key), artifactsPath)
+// checkKey fails unless `key` is a clean relative path, which the cache stores under exactly that
+// name.
+func checkKey(key string) error {
+	if key == "" || key == "." || key == ".." || strings.HasPrefix(key, "../") || path.IsAbs(key) ||
+		path.Clean(key) != key {
+		return fmt.Errorf("%q isn't a clean relative path", key)
+	}
+
+	return nil
+}
+
+// checkPrefix fails unless `prefix` is a clean relative path, optionally followed by a slash.
+func checkPrefix(prefix string) error {
+	if err := checkKey(strings.TrimSuffix(prefix, "/")); err != nil {
+		return fmt.Errorf("%q isn't a clean relative path", prefix)
+	}
+
+	return nil
 }
 
 // checkOutputs fails if one output is inside another, since restoring one would replace the other.
@@ -238,7 +253,7 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 
 // restoreArtifact replaces `outputs` with the ones in the entry at `key`, or if there's none, the
 // entry stored most recently under the first of `restorePrefixes` that has one, and returns the key
-// it restored as `cacheKey` names it. It returns `store.ErrNotFound` if there's no entry to restore.
+// it restored. It returns `store.ErrNotFound` if there's no entry to restore.
 func restoreArtifact(
 	ctx context.Context,
 	httpAddress string,
@@ -274,7 +289,7 @@ func restoreArtifact(
 	}
 
 	// A cache that doesn't name the entry ignores the prefixes, so its hit is the entry at `key`.
-	restored := cacheKey(key)
+	restored := key
 	if header := response.Header.Get("Build-Cache-Key"); header != "" {
 		restored = strings.TrimPrefix(header, artifactsPath)
 	}
