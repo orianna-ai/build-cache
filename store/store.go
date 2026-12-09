@@ -36,8 +36,9 @@ type Store interface {
 	Stat(ctx context.Context, key string) (int64, error)
 }
 
-// Entry is an entry a store lists: its key, and when it was stored.
+// Entry is an entry a store lists.
 type Entry struct {
+	// Key is where the entry is stored.
 	Key string
 
 	// Modified is when the entry was stored, to the precision the store keeps: S3's is a second.
