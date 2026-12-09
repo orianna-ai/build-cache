@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"path"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -145,14 +144,11 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 // put stores the request body at `key`, streaming it to the store as it arrives, even when it's
 // sent without a `Content-Length`. It reads the rest of the body if the store doesn't, as when the
 // entry already exists, so the client can finish sending it rather than lose the connection.
-//
-// Entries `build-cache run` saves, under `run/`, are stored as `Cache-Control: no-store`. Their
-// keys are names, not hashes of their contents, and `run --reset` or a corrupt entry replaces
-// what's under one, so a read endpoint's edge cache would otherwise keep serving the old entry.
+// The entry is stored with the request's `Cache-Control` header, if it has one.
 func (c *Cache) put(request *http.Request, key string) error {
 	var options []store.PutOption
-	if strings.HasPrefix(key, "http/run/") {
-		options = append(options, store.WithCacheControl("no-store"))
+	if value := request.Header.Get("Cache-Control"); value != "" {
+		options = append(options, store.WithCacheControl(value))
 	}
 
 	err := c.Store.Put(request.Context(), key, request.Body, request.ContentLength, options...)

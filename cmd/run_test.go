@@ -549,6 +549,40 @@ func TestRunCachedResets(t *testing.T) {
 	}
 }
 
+// optionsStore records the options of each Put.
+type optionsStore struct {
+	store.Store
+	options store.PutOptions
+}
+
+func (s *optionsStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
+	s.options = store.NewPutOptions(options)
+	return s.Store.Put(ctx, key, body, size, options...)
+}
+
+// TestSaveArtifactIsNoStore checks that a saved output is stored as `Cache-Control: no-store`, so
+// a read endpoint's edge cache doesn't keep it after `--reset` replaces it.
+func TestSaveArtifactIsNoStore(t *testing.T) {
+	saved := &optionsStore{Store: memory.NewStore(memory.Config{})}
+
+	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
+	defer server.Close()
+
+	output := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(output, []byte("out"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	if err := saveArtifact(context.Background(), address, "key", []string{output}); err != nil {
+		t.Fatal(err)
+	}
+
+	if saved.options.CacheControl != "no-store" {
+		t.Fatalf("got Cache-Control %q, want no-store", saved.options.CacheControl)
+	}
+}
+
 // TestRunCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
 // own path, in whatever order they are asked for, and that a key that doesn't hold exactly the
 // outputs asked for restores none of them.

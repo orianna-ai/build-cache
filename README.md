@@ -52,9 +52,9 @@ build-cache serve s3 \
 ```
 
 If the read endpoint is behind a CDN, its cache must respect the origin's `Cache-Control` headers.
-Entries saved by `build-cache run` are stored as `Cache-Control: no-store`, because `run --reset` and
-corrupt entries replace what's under a key, and a CDN that overrode the header would keep serving
-the old entry.
+An entry is stored with the `Cache-Control` header of the request that wrote it, and `build-cache run`
+saves its entries as `no-store`, because `run --reset` and corrupt entries replace what's under a key
+and a CDN that overrode the header would keep serving the old entry.
 
 Or serve it in the background, and wait until build tools can reach it:
 
