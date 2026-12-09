@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/url"
 	"path"
@@ -215,6 +216,36 @@ func (s *Store) exists(ctx context.Context, key string) bool {
 	})
 
 	return err == nil
+}
+
+// List yields the keys that start with `prefix`, in byte order. It lists the bucket through the S3
+// API, because the read endpoint can only read objects.
+func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		root := s.key("")
+		if root != "" {
+			root += "/"
+		}
+
+		pages := awss3.NewListObjectsV2Paginator(s.s3Client, &awss3.ListObjectsV2Input{
+			Bucket: aws.String(s.config.Bucket),
+			Prefix: aws.String(root + prefix),
+		})
+
+		for pages.HasMorePages() {
+			page, err := pages.NextPage(ctx)
+			if err != nil {
+				yield("", err)
+				return
+			}
+
+			for _, object := range page.Contents {
+				if !yield(strings.TrimPrefix(aws.ToString(object.Key), root), nil) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // Stat returns the size of the object at `key`, or `store.ErrNotFound` if there's none.

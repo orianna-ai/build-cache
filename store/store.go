@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"iter"
 )
 
 // ErrNotFound is returned when a key has no entry. It's a cache miss, not a failure, so callers
@@ -20,6 +21,10 @@ type Store interface {
 	// Get opens the entry at `key` and returns it with its size in bytes. The caller must close
 	// it. It returns `ErrNotFound` if there's no entry.
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
+
+	// List yields the keys that start with `prefix`, in byte order. If listing fails, it yields
+	// the error and stops.
+	List(ctx context.Context, prefix string) iter.Seq2[string, error]
 
 	// Put stores the `size` bytes read from `body` at `key`, unless there's already an entry there.
 	// To replace an entry, delete it first. A `size` of -1 means `body` is read to its end.

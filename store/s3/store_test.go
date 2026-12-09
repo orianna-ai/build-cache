@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -180,6 +181,43 @@ func TestStore(t *testing.T) {
 
 	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v from get after delete, want store.ErrNotFound", err)
+	}
+}
+
+// TestList checks that List yields the keys under its prefix, without the store's own prefix and in
+// order. Neither a prefix ending in a slash nor the store's prefix may match keys that only share
+// their start.
+func TestList(t *testing.T) {
+	ctx := context.Background()
+	s, fake := newFakeS3(t)
+
+	fake.put(t, "owner/name-2/run/a", []byte("other"))
+
+	keys := []string{"http/a", "run/a", "run/b", "run/c", "runner"}
+	for _, key := range keys {
+		if err := s.Put(ctx, key, strings.NewReader(key), int64(len(key))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for prefix, want := range map[string][]string{
+		"run/": {"run/a", "run/b", "run/c"},
+		"run":  {"run/a", "run/b", "run/c", "runner"},
+		"":     keys,
+		"none": nil,
+	} {
+		var got []string
+		for key, err := range s.List(ctx, prefix) {
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got = append(got, key)
+		}
+
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %q listing %q, want %q", got, prefix, want)
+		}
 	}
 }
 
