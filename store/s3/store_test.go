@@ -3,7 +3,7 @@ package s3
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/md5"
 	"errors"
 	"fmt"
 	"io"
@@ -458,12 +458,12 @@ func TestGetDownloadsLargeObjectsInRanges(t *testing.T) {
 // rule.
 type fakeReadEndpoint struct {
 	key string
-	// ignoreIfMatch ignores If-Match headers, as Cloudflare does.
-	ignoreIfMatch bool
-	s3            *fakeS3
-	mutex         sync.Mutex
-	requests      int
-	ranges        int
+	// afterFirst, if set, is called once the object for the first request has been read.
+	afterFirst func()
+	s3         *fakeS3
+	mutex      sync.Mutex
+	requests   int
+	ranges     int
 }
 
 func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -485,11 +485,19 @@ func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 		return
 	}
 
-	if f.ignoreIfMatch {
-		request.Header.Del("If-Match")
+	// Like Cloudflare, this ignores If-Match, and gives the ETag the S3 API does.
+	request.Header.Del("If-Match")
+
+	f.mutex.Lock()
+	afterFirst := f.afterFirst
+	f.afterFirst = nil
+	f.mutex.Unlock()
+
+	if afterFirst != nil {
+		afterFirst()
 	}
 
-	writer.Header().Set("ETag", fmt.Sprintf("%q", fmt.Sprintf("%x", sha256.Sum256(object))))
+	writer.Header().Set("ETag", fmt.Sprintf("%q", fmt.Sprintf("%x", md5.Sum(object))))
 	http.ServeContent(writer, request, "", time.Time{}, bytes.NewReader(object))
 }
 
@@ -555,9 +563,9 @@ func TestReadEndpoint(t *testing.T) {
 	}
 }
 
-// TestReadEndpointReadsLargeObjectsInRanges checks that an object larger than `readPartSize` is
-// read from the read endpoint in byte ranges that make up the object.
-func TestReadEndpointReadsLargeObjectsInRanges(t *testing.T) {
+// TestReadEndpointReadsTheRestOfLargeObjects checks that an object larger than `readPartSize` is
+// read from the read endpoint in two requests: its first bytes, then the rest.
+func TestReadEndpointReadsTheRestOfLargeObjects(t *testing.T) {
 	s, fake, read := newFakeReadEndpoint(t, "secret")
 
 	defer func(size int64) { readPartSize = size }(readPartSize)
@@ -566,58 +574,88 @@ func TestReadEndpointReadsLargeObjectsInRanges(t *testing.T) {
 	want := append(bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16), "tail"...)
 	fake.put(t, "owner/name/key", want)
 
+	got, size := readAll(t, s)
+
+	if !bytes.Equal(got, want) || size != int64(len(want)) {
+		t.Fatalf("got %d bytes (size %d), want the %d bytes stored", len(got), size, len(want))
+	}
+
+	if read.ranges != 2 || fake.ranges != 0 {
+		t.Fatalf("got %d range requests to the read endpoint and %d to S3, want 2 and 0", read.ranges, fake.ranges)
+	}
+}
+
+// TestReadEndpointReadsUncachedObjectsFromS3 checks that the rest of an object too large for
+// Cloudflare's cache is read from the S3 API in several byte ranges.
+func TestReadEndpointReadsUncachedObjectsFromS3(t *testing.T) {
+	s, fake, read := newFakeReadEndpoint(t, "secret")
+
+	defer func(size int64) { readPartSize = size }(readPartSize)
+	readPartSize = 1 << 20
+
+	defer func(size int64) { maxCachedSize = size }(maxCachedSize)
+	maxCachedSize = 4 << 20
+
+	want := append(bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16), "tail"...)
+	fake.put(t, "owner/name/key", want)
+
+	got, size := readAll(t, s)
+
+	if !bytes.Equal(got, want) || size != int64(len(want)) {
+		t.Fatalf("got %d bytes (size %d), want the %d bytes stored", len(got), size, len(want))
+	}
+
+	if read.ranges != 1 || fake.ranges < 2 {
+		t.Fatalf("got %d range requests to the read endpoint and %d to S3, want 1 and several", read.ranges, fake.ranges)
+	}
+}
+
+// TestReadEndpointRereadsChangedObjects checks that a large object replaced between the requests
+// for its first bytes and its rest is read again in full rather than mixing the two objects' bytes,
+// whichever way its rest is read.
+func TestReadEndpointRereadsChangedObjects(t *testing.T) {
+	for _, cached := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cached=%t", cached), func(t *testing.T) {
+			s, fake, read := newFakeReadEndpoint(t, "secret")
+
+			defer func(size int64) { readPartSize = size }(readPartSize)
+			readPartSize = 256 << 10
+
+			if !cached {
+				defer func(size int64) { maxCachedSize = size }(maxCachedSize)
+				maxCachedSize = 1 << 20
+			}
+
+			fake.put(t, "owner/name/key", bytes.Repeat([]byte("a"), 10<<20))
+
+			want := bytes.Repeat([]byte("b"), 10<<20)
+			read.afterFirst = func() { fake.put(t, "owner/name/key", want) }
+
+			got, _ := readAll(t, s)
+
+			if !bytes.Equal(got, want) {
+				t.Fatalf("got %d bytes that aren't the replacement object's", len(got))
+			}
+		})
+	}
+}
+
+// readAll reads the object at `key` from `s`.
+func readAll(t *testing.T, s *Store) ([]byte, int64) {
+	t.Helper()
+
 	body, size, err := s.Get(context.Background(), "key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer body.Close()
 
-	got, err := io.ReadAll(body)
+	data, err := io.ReadAll(body)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !bytes.Equal(got, want) || size != int64(len(want)) {
-		t.Fatalf("got %d bytes (size %d), want the %d bytes stored", len(got), size, len(want))
-	}
-
-	if read.ranges != 21 || fake.ranges != 0 {
-		t.Fatalf("got %d range requests to the read endpoint and %d to S3, want 21 and 0", read.ranges, fake.ranges)
-	}
-}
-
-// TestReadEndpointStopsAtAChangedObject checks that a large object replaced while it's read fails
-// the read rather than mixing the two objects' bytes, whether or not the read endpoint honors
-// If-Match.
-func TestReadEndpointStopsAtAChangedObject(t *testing.T) {
-	for _, ignoreIfMatch := range []bool{false, true} {
-		t.Run(fmt.Sprintf("ignoreIfMatch=%t", ignoreIfMatch), func(t *testing.T) {
-			testReadEndpointStopsAtAChangedObject(t, ignoreIfMatch)
-		})
-	}
-}
-
-func testReadEndpointStopsAtAChangedObject(t *testing.T, ignoreIfMatch bool) {
-	s, fake, read := newFakeReadEndpoint(t, "secret")
-	read.ignoreIfMatch = ignoreIfMatch
-
-	defer func(size int64) { readPartSize = size }(readPartSize)
-	readPartSize = 256 << 10
-
-	fake.put(t, "owner/name/key", bytes.Repeat([]byte("a"), 10<<20))
-
-	body, _, err := s.Get(context.Background(), "key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer body.Close()
-
-	fake.put(t, "owner/name/key", bytes.Repeat([]byte("b"), 10<<20))
-
-	got, err := io.ReadAll(body)
-	if !errors.Is(err, errObjectChanged) {
-		t.Fatalf("read %d bytes of a replaced object and got %v, want errObjectChanged", len(got), err)
-	}
+	return data, size
 }
 
 // TestReadEndpointReadsEmptyObjects checks that an empty object, whose first range can't be
