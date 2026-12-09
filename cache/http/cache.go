@@ -24,9 +24,8 @@ import (
 // store error is a `502 Bad Gateway`, which clients report and then build without the cache,
 // except Nx, which fails the task.
 //
-// Like GitHub Actions' and CircleCI's caches, a read can fall back to the newest entry under a
-// prefix when there's none at its path: each `restore-prefix` query parameter is tried in turn, and
-// the newest entry under it is the one stored most recently. A hit names the entry it read in its
+// A read with no entry at its path falls back to the entry stored most recently under each of its
+// `restore-prefix` query parameters, tried in turn. A hit names the entry it read in its
 // `Build-Cache-Key` header.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
@@ -130,8 +129,8 @@ func (c *Cache) warn(request *http.Request, err error) {
 	)
 }
 
-// restore reads the entry at `key` with `read`, or if there's none, the newest entry under each of
-// the request's `restore-prefix` query parameters in turn, until one is there.
+// restore reads the entry at `key` with `read`, or if there's none, the entry stored most recently
+// under each of the request's `restore-prefix` query parameters in turn, until one is found.
 func (c *Cache) restore(request *http.Request, key string, read func(key string) error) error {
 	err := read(key)
 
@@ -149,8 +148,8 @@ func (c *Cache) restore(request *http.Request, key string, read func(key string)
 	return err
 }
 
-// newest returns the key of the entry stored most recently under the request path `prefix`, the
-// last in byte order among entries stored at the same time, or `store.ErrNotFound` if there's none.
+// newest returns the key of the entry stored most recently under the request path `prefix`,
+// breaking ties by the last key in byte order. It returns `store.ErrNotFound` if there's none.
 func (c *Cache) newest(ctx context.Context, prefix string) (string, error) {
 	key := path.Join("http", path.Clean("/"+prefix))
 	if strings.HasSuffix(prefix, "/") || key == "http" {
