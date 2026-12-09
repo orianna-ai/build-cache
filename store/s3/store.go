@@ -218,10 +218,9 @@ func (s *Store) exists(ctx context.Context, key string) bool {
 	return err == nil
 }
 
-// List yields the keys that start with `prefix`, in byte order. It lists the bucket through the S3
-// API, because the read endpoint can only read objects.
-func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) {
+// List yields the objects whose keys start with `prefix`, listed through the S3 API.
+func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, error] {
+	return func(yield func(store.Entry, error) bool) {
 		root := s.key("")
 		if root != "" {
 			root += "/"
@@ -235,12 +234,17 @@ func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error
 		for pages.HasMorePages() {
 			page, err := pages.NextPage(ctx)
 			if err != nil {
-				yield("", err)
+				yield(store.Entry{}, err)
 				return
 			}
 
 			for _, object := range page.Contents {
-				if !yield(strings.TrimPrefix(aws.ToString(object.Key), root), nil) {
+				entry := store.Entry{
+					Key:      strings.TrimPrefix(aws.ToString(object.Key), root),
+					Modified: aws.ToTime(object.LastModified),
+				}
+
+				if !yield(entry, nil) {
 					return
 				}
 			}

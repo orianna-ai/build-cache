@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 	"iter"
-	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -16,16 +16,22 @@ import (
 // Store is a `store.Store` that keeps its entries in memory. Nothing survives a restart, so it's
 // for tests and for trying a cache locally without a bucket. Construct one with `NewStore`.
 type Store struct {
-	entries map[string][]byte
+	entries map[string]entry
 	mutex   sync.RWMutex
 }
 
-// NewStore constructs a store with the entries in `config`.
-func NewStore(config Config) *Store {
-	entries := map[string][]byte{}
+// entry is an entry's contents and when it was stored.
+type entry struct {
+	data     []byte
+	modified time.Time
+}
 
-	for key, entry := range config.Entries {
-		entries[key] = bytes.Clone(entry)
+// NewStore constructs a store with the entries in `config`, which it records as stored now.
+func NewStore(config Config) *Store {
+	entries := map[string]entry{}
+
+	for key, data := range config.Entries {
+		entries[key] = entry{data: bytes.Clone(data), modified: time.Now()}
 	}
 
 	return &Store{entries: entries}
@@ -51,27 +57,25 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 		return nil, 0, store.ErrNotFound
 	}
 
-	return io.NopCloser(bytes.NewReader(entry)), int64(len(entry)), nil
+	return io.NopCloser(bytes.NewReader(entry.data)), int64(len(entry.data)), nil
 }
 
-// List yields the keys that start with `prefix`, in byte order.
-func (m *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) {
+// List yields the entries whose keys start with `prefix`.
+func (m *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, error] {
+	return func(yield func(store.Entry, error) bool) {
 		m.mutex.RLock()
 
-		var keys []string
-		for key := range m.entries {
+		var entries []store.Entry
+		for key, entry := range m.entries {
 			if strings.HasPrefix(key, prefix) {
-				keys = append(keys, key)
+				entries = append(entries, store.Entry{Key: key, Modified: entry.modified})
 			}
 		}
 
 		m.mutex.RUnlock()
 
-		slices.Sort(keys)
-
-		for _, key := range keys {
-			if !yield(key, nil) {
+		for _, entry := range entries {
+			if !yield(entry, nil) {
 				return
 			}
 		}
@@ -81,20 +85,20 @@ func (m *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error
 // Put stores `body` at `key` unless there's already an entry there. It fails if `body` isn't
 // `size` bytes, unless `size` is -1.
 func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
-	entry, err := io.ReadAll(body)
+	data, err := io.ReadAll(body)
 	if err != nil {
 		return err
 	}
 
-	if size >= 0 && int64(len(entry)) != size {
-		return fmt.Errorf("%q is %d bytes, want %d", key, len(entry), size)
+	if size >= 0 && int64(len(data)) != size {
+		return fmt.Errorf("%q is %d bytes, want %d", key, len(data), size)
 	}
 
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
 	if _, found := m.entries[key]; !found {
-		m.entries[key] = entry
+		m.entries[key] = entry{data: data, modified: time.Now()}
 	}
 
 	return nil
@@ -110,5 +114,5 @@ func (m *Store) Stat(ctx context.Context, key string) (int64, error) {
 		return 0, store.ErrNotFound
 	}
 
-	return int64(len(entry)), nil
+	return int64(len(entry.data)), nil
 }
