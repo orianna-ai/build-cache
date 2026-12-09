@@ -48,6 +48,7 @@ func init() {
 	readyCmd.Flags().DurationVar(&readyTimeout, "timeout", 30*time.Second, "how long --wait waits")
 }
 
+// ready waits until something accepts connections on `address`, or fails once `deadline` passes.
 func ready(ctx context.Context, network string, address string, deadline time.Time) error {
 	for {
 		conn, err := net.DialTimeout(network, address, time.Second)

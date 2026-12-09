@@ -113,6 +113,7 @@ func (c *Cache) serve(writer http.ResponseWriter, request *http.Request) error {
 	}
 }
 
+// warn logs a request that failed with `err`.
 func (c *Cache) warn(request *http.Request, err error) {
 	c.Logger.Warn(
 		"failed to serve request",
