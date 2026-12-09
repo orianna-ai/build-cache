@@ -23,6 +23,7 @@ func init() {
 	setupCmd.AddCommand(setupCcacheCmd)
 }
 
+// setupCcache returns the shell code that points ccache, and CMake through it, at the HTTP cache.
 func setupCcache(httpAddress string) (string, error) {
 	return fmt.Sprintf(`
 [ -n "${CCACHE_REMOTE_STORAGE:-}" ] || export CCACHE_REMOTE_STORAGE=http://%s/ccache

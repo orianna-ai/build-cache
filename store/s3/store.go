@@ -174,6 +174,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	return current.err
 }
 
+// put uploads `body` to `key` unless the bucket already has an object there.
 func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64) error {
 	if s.exists(ctx, key) {
 		return nil
@@ -314,12 +315,14 @@ type drainingBody struct {
 	io.ReadCloser
 }
 
+// Close drains up to 256 KiB of the response, then closes it.
 func (b drainingBody) Close() error {
 	_, _ = io.CopyN(io.Discard, b.ReadCloser, 256<<10)
 
 	return b.ReadCloser.Close()
 }
 
+// key is the bucket key for the store key `key`, under the configured prefix.
 func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
 }

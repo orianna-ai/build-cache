@@ -42,6 +42,7 @@ func parseId(value []byte) (casId, error) {
 	return casId(hash), nil
 }
 
+// String is the `llvmcas://<hex>` form LLVM writes an id in.
 func (i casId) String() string {
 	return idPrefix + hex.EncodeToString(i[:])
 }
@@ -59,6 +60,7 @@ type casService struct {
 	*Cache
 }
 
+// Get returns an object's data and references.
 func (c *casService) Get(
 	ctx context.Context,
 	request *casv1.CASGetRequest,
@@ -91,6 +93,7 @@ func (c *casService) Get(
 	}, nil
 }
 
+// Load returns an object's data, without its references.
 func (c *casService) Load(
 	ctx context.Context,
 	request *casv1.CASLoadRequest,
@@ -114,6 +117,7 @@ func (c *casService) Load(
 	}, nil
 }
 
+// Put stores an object with references, and returns its id.
 func (c *casService) Put(
 	ctx context.Context,
 	request *casv1.CASPutRequest,
@@ -140,6 +144,7 @@ func (c *casService) Put(
 	}, nil
 }
 
+// Save stores an object without references, and returns its id.
 func (c *casService) Save(
 	ctx context.Context,
 	request *casv1.CASSaveRequest,
@@ -313,6 +318,7 @@ type objectReader struct {
 	data   io.ReaderAt
 }
 
+// ReadAt reads from the header, the data, or both, as `offset` and the length of `p` span them.
 func (r objectReader) ReadAt(p []byte, offset int64) (int, error) {
 	n := 0
 
@@ -345,10 +351,12 @@ func headerSize(references int) int64 {
 	return 8 + int64(references)*hashSize + 8
 }
 
+// objectKey is the key an object is stored under.
 func objectKey(id casId) string {
 	return "llvm/cas/" + hex.EncodeToString(id[:])
 }
 
+// casGetError is a `Get` response that reports `err` to Xcode.
 func casGetError(err error) *casv1.CASGetResponse {
 	return &casv1.CASGetResponse{
 		Contents: &casv1.CASGetResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
@@ -356,6 +364,7 @@ func casGetError(err error) *casv1.CASGetResponse {
 	}
 }
 
+// casLoadError is a `Load` response that reports `err` to Xcode.
 func casLoadError(err error) *casv1.CASLoadResponse {
 	return &casv1.CASLoadResponse{
 		Contents: &casv1.CASLoadResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
@@ -363,12 +372,14 @@ func casLoadError(err error) *casv1.CASLoadResponse {
 	}
 }
 
+// casPutError is a `Put` response that reports `err` to Xcode.
 func casPutError(err error) *casv1.CASPutResponse {
 	return &casv1.CASPutResponse{
 		Contents: &casv1.CASPutResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},
 	}
 }
 
+// casSaveError is a `Save` response that reports `err` to Xcode.
 func casSaveError(err error) *casv1.CASSaveResponse {
 	return &casv1.CASSaveResponse{
 		Contents: &casv1.CASSaveResponse_Error{Error: &casv1.ResponseError{Description: err.Error()}},

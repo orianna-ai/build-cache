@@ -15,6 +15,7 @@ type fetchService struct {
 	fetcher fetch.Fetcher
 }
 
+// FetchBlob hands the request to Buildbarn's fetcher.
 func (f *fetchService) FetchBlob(
 	ctx context.Context,
 	request *assetv1.FetchBlobRequest,
