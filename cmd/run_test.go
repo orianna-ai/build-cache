@@ -89,7 +89,7 @@ func TestRunCached(t *testing.T) {
 
 // TestRunCachedRestorePrefix checks that a miss restores the output saved most recently under a
 // restore prefix, runs the command over it and saves the result under the key, and that a hit on
-// the key restores it without running the command.
+// the key, even one the cache cleans, restores it without running the command.
 func TestRunCachedRestorePrefix(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
@@ -136,6 +136,16 @@ func TestRunCachedRestorePrefix(t *testing.T) {
 
 	if data, _ := os.ReadFile(runs); string(data) != "run\nrun\n" {
 		t.Fatalf("got runs %q, want the command to run twice", data)
+	}
+
+	for range 2 {
+		if err := runCached(ctx, address, "deps/", prefixes, []string{output}, build, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if data, _ := os.ReadFile(runs); string(data) != "run\nrun\nrun\n" {
+		t.Fatalf("got runs %q, want a hit on a key the cache cleans to skip the command", data)
 	}
 }
 

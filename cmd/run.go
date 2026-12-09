@@ -74,8 +74,8 @@ func runCached(
 		return err
 	}
 
-	restored, err := restoreArtifact(ctx, httpAddress, key, restorePrefixes, outputs)
-	if err == nil && restored == key {
+	exact, err := restoreArtifact(ctx, httpAddress, key, restorePrefixes, outputs)
+	if err == nil && exact {
 		return nil
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, err)
@@ -263,15 +263,15 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 }
 
 // restoreArtifact replaces `outputs` with the ones in the entry at `key`, or if there's none, the
-// entry stored most recently under the first of `restorePrefixes` that has one, and returns the key
-// it restored. It returns `store.ErrNotFound` if there's no entry to restore.
+// entry stored most recently under the first of `restorePrefixes` that has one, and reports whether
+// it restored the entry at `key`. It returns `store.ErrNotFound` if there's no entry to restore.
 func restoreArtifact(
 	ctx context.Context,
 	httpAddress string,
 	key string,
 	restorePrefixes []string,
 	outputs []string,
-) (string, error) {
+) (bool, error) {
 	query := url.Values{}
 	for _, prefix := range restorePrefixes {
 		query.Add("restore-prefix", "/run/"+prefix)
@@ -284,27 +284,27 @@ func restoreArtifact(
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusNotFound {
-		return "", store.ErrNotFound
+		return false, store.ErrNotFound
 	} else if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("failed to restore %s: %s", key, response.Status)
+		return false, fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
-	restored := key
-	if header := response.Header.Get("Build-Cache-Key"); header != "" {
-		restored = strings.TrimPrefix(header, "/run/")
-	}
+	// The cache names the entry by its cleaned path, and one that doesn't name it ignores the
+	// prefixes, so its hit is the entry at `key`.
+	header := response.Header.Get("Build-Cache-Key")
+	exact := header == "" || header == path.Clean("/run/"+key)
 
-	return restored, unpackOutputs(response.Body, outputs)
+	return exact, unpackOutputs(response.Body, outputs)
 }
 
 // unpackOutputs unpacks every output in the archive next to where it goes, and only once all of
