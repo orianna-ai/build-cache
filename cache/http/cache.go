@@ -26,7 +26,7 @@ import (
 //
 // Like GitHub Actions' and CircleCI's caches, a read can fall back to the newest entry under a
 // prefix when there's none at its path: each `restore-prefix` query parameter is tried in turn, and
-// the newest entry under it is the last in byte order. A hit names the entry it read in its
+// the newest entry under it is the one stored most recently. A hit names the entry it read in its
 // `Build-Cache-Key` header.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
@@ -153,28 +153,31 @@ func (c *Cache) restore(request *http.Request, key string, read func(key string)
 	return err
 }
 
-// newest returns the last key in byte order under the request path `prefix`, or
-// `store.ErrNotFound` if there's none.
+// newest returns the key of the entry stored most recently under the request path `prefix`, the
+// last in byte order among entries stored at the same time, or `store.ErrNotFound` if there's none.
 func (c *Cache) newest(ctx context.Context, prefix string) (string, error) {
 	key := path.Join("http", path.Clean("/"+prefix))
 	if strings.HasSuffix(prefix, "/") || key == "http" {
 		key += "/"
 	}
 
-	newest := ""
-	for listed, err := range c.Store.List(ctx, key) {
+	var newest *store.Entry
+	for entry, err := range c.Store.List(ctx, key) {
 		if err != nil {
 			return "", err
 		}
 
-		newest = listed
+		if newest == nil || entry.Modified.After(newest.Modified) ||
+			entry.Modified.Equal(newest.Modified) && entry.Key > newest.Key {
+			newest = &entry
+		}
 	}
 
-	if newest == "" {
+	if newest == nil {
 		return "", store.ErrNotFound
 	}
 
-	return newest, nil
+	return newest.Key, nil
 }
 
 // get streams the entry at `key` to the response. Once the first byte has been written the status

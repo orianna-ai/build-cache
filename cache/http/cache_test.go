@@ -84,18 +84,22 @@ func (keepingStore) Put(context.Context, string, io.Reader, int64) error {
 	return nil
 }
 
-// TestRestorePrefix checks that a read with no entry at its path falls back to the newest entry
-// under each `restore-prefix` in turn, and names the entry it read.
+// TestRestorePrefix checks that a read with no entry at its path falls back to the entry stored
+// most recently under each `restore-prefix` in turn, or the last key among those stored at once,
+// and names the entry it read.
 func TestRestorePrefix(t *testing.T) {
-	server := httptest.NewServer(&Cache{
-		Logger: slog.New(slog.DiscardHandler),
-		Store: memory.NewStore(memory.Config{Entries: map[string][]byte{
-			"http/run/snapshot-ios-20261208": []byte("old"),
-			"http/run/snapshot-ios-20261209": []byte("new"),
-			"http/run/snapshot-iosx-2026":    []byte("other"),
-			"http/run/app-1":                 []byte("app"),
-		}}),
-	})
+	s := memory.NewStore(memory.Config{Entries: map[string][]byte{
+		"http/run/snapshot-ios-20261208": []byte("old"),
+		"http/run/snapshot-ios-20261209": []byte("new"),
+		"http/run/snapshot-iosx-2026":    []byte("other"),
+		"http/run/app-1":                 []byte("app"),
+	}})
+
+	if err := s.Put(context.Background(), "http/run/snapshot-ios-0-latest", strings.NewReader("latest"), 6); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(&Cache{Logger: slog.New(slog.DiscardHandler), Store: s})
 	defer server.Close()
 
 	tests := []struct {
@@ -119,6 +123,14 @@ func TestRestorePrefix(t *testing.T) {
 			method:     http.MethodGet,
 			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-",
 			wantStatus: http.StatusOK,
+			wantKey:    "/run/snapshot-ios-0-latest",
+			wantBody:   "latest",
+		},
+		{
+			name:       "stored at once",
+			method:     http.MethodGet,
+			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-2026",
+			wantStatus: http.StatusOK,
 			wantKey:    "/run/snapshot-ios-20261209",
 			wantBody:   "new",
 		},
@@ -127,7 +139,7 @@ func TestRestorePrefix(t *testing.T) {
 			method:     http.MethodHead,
 			path:       "/run/snapshot-ios-20261210?restore-prefix=/run/snapshot-ios-",
 			wantStatus: http.StatusOK,
-			wantKey:    "/run/snapshot-ios-20261209",
+			wantKey:    "/run/snapshot-ios-0-latest",
 		},
 		{
 			name:       "next prefix",
