@@ -86,12 +86,6 @@ build-cache run \
   --key "$key" \
   --output DerivedData \
   -- false
-
-# save only
-build-cache run \
-  --key "$key" \
-  --output DerivedData \
-  -- true
 ```
 
 Export metrics with OpenTelemetry's standard environment variables:
