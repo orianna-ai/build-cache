@@ -179,8 +179,6 @@ func saveArtifact(ctx context.Context, httpAddress string, key string, outputs [
 		return err
 	}
 
-	// A key is a name, not a hash of its contents, and `--reset` or a corrupt entry replaces what's
-	// under it, so a read endpoint's edge cache must not keep the entry it replaced.
 	request.Header.Set("Cache-Control", "no-store")
 
 	response, err := http.DefaultClient.Do(request)
