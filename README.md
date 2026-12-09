@@ -71,6 +71,14 @@ are restored to the paths they were saved from:
 build-cache run --key "$key" --output DerivedData --output node_modules -- build_my_app
 ```
 
+If nothing is saved under the key, `--restore-prefix` restores the outputs saved most recently
+under a key that starts with it, then runs the command over them and saves the result under the
+key. Repeat it to try several prefixes in order:
+
+```sh
+build-cache run --key "deps-$(git rev-parse HEAD)" --restore-prefix deps- --output DerivedData -- build_my_app
+```
+
 Export metrics with OpenTelemetry's standard environment variables:
 
 ```sh
