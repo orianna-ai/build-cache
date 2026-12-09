@@ -91,22 +91,28 @@ func (c *Cache) serve(writer http.ResponseWriter, request *http.Request) error {
 
 	switch request.Method {
 	case http.MethodGet:
-		return c.restore(request, key, func(key string) error {
-			return c.get(writer, request, key)
-		})
+		key, err := c.resolveKey(request, key)
+		if err != nil {
+			return err
+		}
+
+		return c.get(writer, request, key)
 
 	case http.MethodHead:
-		return c.restore(request, key, func(key string) error {
-			size, err := c.Store.Stat(request.Context(), key)
-			if err != nil {
-				return err
-			}
+		key, err := c.resolveKey(request, key)
+		if err != nil {
+			return err
+		}
 
-			writer.Header().Set("Build-Cache-Key", strings.TrimPrefix(key, "http"))
-			writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		size, err := c.Store.Stat(request.Context(), key)
+		if err != nil {
+			return err
+		}
 
-			return nil
-		})
+		writer.Header().Set("Build-Cache-Key", strings.TrimPrefix(key, "http"))
+		writer.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+
+		return nil
 
 	case http.MethodPut:
 		return c.put(request, key)
@@ -129,50 +135,45 @@ func (c *Cache) warn(request *http.Request, err error) {
 	)
 }
 
-// restore reads the entry at `key` with `read`, or if there's none, the entry stored most recently
-// under each of the request's `restore-prefix` query parameters in turn, until one is found.
-func (c *Cache) restore(request *http.Request, key string, read func(key string) error) error {
-	err := read(key)
+// resolveKey returns `key`, or if it has no entry, the key of the entry stored most recently under
+// the first of the request's `restore-prefix` query parameters that has one, breaking ties by the
+// last key in byte order. It returns `store.ErrNotFound` if none does.
+func (c *Cache) resolveKey(request *http.Request, key string) (string, error) {
+	prefixes := request.URL.Query()["restore-prefix"]
+	if len(prefixes) == 0 {
+		return key, nil
+	}
 
-	for _, prefix := range request.URL.Query()["restore-prefix"] {
-		if !errors.Is(err, store.ErrNotFound) {
-			return err
+	if _, err := c.Store.Stat(request.Context(), key); err == nil {
+		return key, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+
+	for _, prefix := range prefixes {
+		root := path.Join("http", path.Clean("/"+prefix))
+		if strings.HasSuffix(prefix, "/") || root == "http" {
+			root += "/"
 		}
 
-		var newest string
-		if newest, err = c.newest(request.Context(), prefix); err == nil {
-			err = read(newest)
+		var newest *store.Entry
+		for entry, err := range c.Store.List(request.Context(), root) {
+			if err != nil {
+				return "", err
+			}
+
+			if newest == nil || entry.Modified.After(newest.Modified) ||
+				entry.Modified.Equal(newest.Modified) && entry.Key > newest.Key {
+				newest = &entry
+			}
+		}
+
+		if newest != nil {
+			return newest.Key, nil
 		}
 	}
 
-	return err
-}
-
-// newest returns the key of the entry stored most recently under the request path `prefix`,
-// breaking ties by the last key in byte order. It returns `store.ErrNotFound` if there's none.
-func (c *Cache) newest(ctx context.Context, prefix string) (string, error) {
-	key := path.Join("http", path.Clean("/"+prefix))
-	if strings.HasSuffix(prefix, "/") || key == "http" {
-		key += "/"
-	}
-
-	var newest *store.Entry
-	for entry, err := range c.Store.List(ctx, key) {
-		if err != nil {
-			return "", err
-		}
-
-		if newest == nil || entry.Modified.After(newest.Modified) ||
-			entry.Modified.Equal(newest.Modified) && entry.Key > newest.Key {
-			newest = &entry
-		}
-	}
-
-	if newest == nil {
-		return "", store.ErrNotFound
-	}
-
-	return newest.Key, nil
+	return "", store.ErrNotFound
 }
 
 // get streams the entry at `key` to the response. Once the first byte has been written the status
