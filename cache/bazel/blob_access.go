@@ -51,8 +51,8 @@ func (b *blobAccess[T]) GetCapabilities(
 	}, nil
 }
 
-// Get treats an entry the store fails to read as a miss, so the build does the work rather than
-// fail, and deletes one that isn't what its name says.
+// Get treats an entry the store fails to read, or that isn't what its name says, as a miss, so the
+// build does the work rather than fail.
 func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error) {
 	var none T
 
@@ -72,11 +72,7 @@ func (b *blobAccess[T]) Get(ctx context.Context, digest digest.Digest) (T, error
 
 	value, err := b.coder.Decode(data, digest)
 	if err != nil {
-		b.logger.Warn("deleting corrupt entry", slog.String("key", key), slog.Any("error", err))
-
-		if err := b.store.Delete(ctx, key); err != nil {
-			b.logger.Warn("failed to delete corrupt entry", slog.String("key", key), slog.Any("error", err))
-		}
+		b.logger.Warn("corrupt entry", slog.String("key", key), slog.Any("error", err))
 
 		return none, status.Error(codes.NotFound, "not found")
 	}

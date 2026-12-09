@@ -16,10 +16,10 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// Cache is an HTTP cache: `GET` and `HEAD` read an entry, `PUT` writes one, and `DELETE` removes
-// one, with the request path as its key. That's the protocol of ccache's `http` remote storage,
-// Gradle's HTTP build cache, Bazel's HTTP remote cache, Nx's self-hosted remote cache and
-// Turborepo's remote cache, so one cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
+// Cache is an HTTP cache: `GET` and `HEAD` read an entry and `PUT` writes one, with the request
+// path as its key. That's the protocol of ccache's `http` remote storage, Gradle's HTTP build
+// cache, Bazel's HTTP remote cache, Nx's self-hosted remote cache and Turborepo's remote cache, so
+// one cache serves all of them. A miss is a `404 Not Found`, which every client treats as a miss. A
 // store error is a `502 Bad Gateway`, which clients report and then build without the cache,
 // except Nx, which fails the task.
 type Cache struct {
@@ -53,9 +53,8 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	return nil
 }
 
-// ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path, `PUT`
-// writes it, and `DELETE` removes it, apart from what a tool needs answered differently, which is
-// in `overrides`. A read the store fails is answered as a miss, and a write it fails as an error,
+// ServeHTTP answers a single request: `GET` and `HEAD` read the entry at the request path and `PUT`
+// writes it, apart from what a tool needs answered differently, which is in `overrides`. A read the store fails is answered as a miss, and a write it fails as an error,
 // since Bazel would otherwise upload a record that points at outputs the store doesn't have.
 func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	serve := c.serve
@@ -80,15 +79,12 @@ func (c *Cache) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 }
 
-// serve reads, writes or removes the entry at the request path, and returns the store's error if
+// serve reads or writes the entry at the request path, and returns the store's error if
 // it fails before anything is written to the response.
 func (c *Cache) serve(writer http.ResponseWriter, request *http.Request) error {
 	key := path.Join("http", path.Clean("/"+request.URL.Path))
 
 	switch request.Method {
-	case http.MethodDelete:
-		return c.Store.Delete(request.Context(), key)
-
 	case http.MethodGet:
 		return c.get(writer, request, key)
 
@@ -106,7 +102,7 @@ func (c *Cache) serve(writer http.ResponseWriter, request *http.Request) error {
 		return c.put(request, key)
 
 	default:
-		writer.Header().Set("Allow", "DELETE, GET, HEAD, PUT")
+		writer.Header().Set("Allow", "GET, HEAD, PUT")
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
 
 		return nil

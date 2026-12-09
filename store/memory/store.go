@@ -37,16 +37,6 @@ func NewStore(config Config) *Store {
 	return &Store{entries: entries}
 }
 
-// Delete removes the entry at `key`, if there is one.
-func (m *Store) Delete(ctx context.Context, key string) error {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-
-	delete(m.entries, key)
-
-	return nil
-}
-
 // Get returns the entry at `key`, or `store.ErrNotFound` if there's none.
 func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	m.mutex.RLock()

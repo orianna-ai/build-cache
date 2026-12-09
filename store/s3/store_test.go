@@ -174,14 +174,6 @@ func TestStore(t *testing.T) {
 	if !bytes.Equal(data, []byte("hello world")) || size != 11 {
 		t.Fatalf("got %q (%d bytes), want %q", data, size, "hello world")
 	}
-
-	if err := s.Delete(ctx, "key"); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("got %v from get after delete, want store.ErrNotFound", err)
-	}
 }
 
 // TestList checks that List yields the keys under its prefix, without the store's own prefix.

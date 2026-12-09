@@ -108,15 +108,6 @@ func configureTransport(transport *http.Transport, config Config) {
 	transport.ResponseHeaderTimeout = time.Minute
 }
 
-// Delete deletes the object at `key`, if there is one.
-func (s *Store) Delete(ctx context.Context, key string) error {
-	_, err := s.s3Client.DeleteObject(ctx, &awss3.DeleteObjectInput{
-		Bucket: aws.String(s.config.Bucket),
-		Key:    aws.String(s.key(key)),
-	})
-	return err
-}
-
 // Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads from the
 // read endpoint in one request, and if there's no read endpoint or it fails, from the S3 API, where
 // a large object is downloaded in byte ranges, several at a time, as it's read.

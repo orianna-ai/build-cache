@@ -43,7 +43,7 @@ func TestRunCached(t *testing.T) {
 	build := []string{"sh", "-c", `echo built > "$0" && echo run >> "$1"`, output, runs}
 
 	for range 2 {
-		if err := runCached(ctx, address, "key", []string{output}, false, build, io.Discard); err != nil {
+		if err := runCached(ctx, address, "key", []string{output}, build, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 
@@ -52,7 +52,7 @@ func TestRunCached(t *testing.T) {
 		}
 	}
 
-	if err := runCached(ctx, address, "key", []string{output}, false, build, io.Discard); err != nil {
+	if err := runCached(ctx, address, "key", []string{output}, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,17 +68,17 @@ func TestRunCached(t *testing.T) {
 
 	var exitErr *exec.ExitError
 
-	err := runCached(ctx, address, "failed", []string{filepath.Join(dir, "failed")}, false, fail, io.Discard)
+	err := runCached(ctx, address, "failed", []string{filepath.Join(dir, "failed")}, fail, io.Discard)
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
 		t.Fatalf("got %v, want exit status 3", err)
 	}
 
-	if _, err := restoreArtifact(ctx, address, "failed", []string{filepath.Join(dir, "restored")}); err == nil {
+	if err := restoreArtifact(ctx, address, "failed", []string{filepath.Join(dir, "restored")}); err == nil {
 		t.Fatal("got the failed command's output saved, want nothing saved")
 	}
 
 	unreachable := filepath.Join(dir, "unreachable")
-	if err := runCached(ctx, "127.0.0.1:1", "key", []string{unreachable}, false, []string{"touch", unreachable}, io.Discard); err != nil {
+	if err := runCached(ctx, "127.0.0.1:1", "key", []string{unreachable}, []string{"touch", unreachable}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -264,7 +264,7 @@ func TestRunCachedKeepsOutputSavedWhileRunning(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "out")
 	build := []string{"sh", "-c", `echo built > "$0"`, output}
 
-	if err := runCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", []string{output}, false, build, io.Discard); err != nil {
+	if err := runCached(context.Background(), strings.TrimPrefix(server.URL, "http://"), "key", []string{output}, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -273,9 +273,9 @@ func TestRunCachedKeepsOutputSavedWhileRunning(t *testing.T) {
 	}
 }
 
-// TestRunCachedReplacesCorruptOutput checks that an output saved under a key that can't be unpacked
-// is replaced by the output of the command.
-func TestRunCachedReplacesCorruptOutput(t *testing.T) {
+// TestRunCachedRunsOverCorruptOutput checks that an output saved under a key that can't be unpacked
+// is a miss: the command runs, and the saved output is kept rather than replaced.
+func TestRunCachedRunsOverCorruptOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
 		Store: memory.NewStore(memory.Config{
@@ -290,16 +290,8 @@ func TestRunCachedReplacesCorruptOutput(t *testing.T) {
 	output := filepath.Join(dir, "out")
 
 	build := []string{"sh", "-c", `echo built > "$0"`, output}
-	if err := runCached(ctx, address, "key", []string{output}, false, build, io.Discard); err != nil {
+	if err := runCached(ctx, address, "key", []string{output}, build, io.Discard); err != nil {
 		t.Fatal(err)
-	}
-
-	if err := os.Remove(output); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
-		t.Fatalf("got %v, want the corrupt output replaced", err)
 	}
 
 	if data, _ := os.ReadFile(output); string(data) != "built\n" {
@@ -362,7 +354,7 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := restoreArtifact(ctx, address, "ios", []string{app}); err != nil {
+	if err := restoreArtifact(ctx, address, "ios", []string{app}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -375,20 +367,20 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v for the stale file, want it removed", err)
 	}
 
-	if _, err := restoreArtifact(ctx, address, "android", []string{apk}); err != nil {
+	if err := restoreArtifact(ctx, address, "android", []string{apk}); err != nil {
 		t.Fatal(err)
 	}
 
 	assertTestFile(t, apk, "apk", 0o644)
 
-	if _, err := restoreArtifact(ctx, address, "missing", []string{filepath.Join(dir, "restored", "missing")}); !errors.Is(err, store.ErrNotFound) {
+	if err := restoreArtifact(ctx, address, "missing", []string{filepath.Join(dir, "restored", "missing")}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
 	}
 
 	for _, key := range []string{"missing", "corrupt", "elsewhere", "escape"} {
 		target := filepath.Join(dir, "restored", key)
 
-		if _, err := restoreArtifact(ctx, address, key, []string{target}); err == nil {
+		if err := restoreArtifact(ctx, address, key, []string{target}); err == nil {
 			t.Fatalf("got nil error restoring %s, want one", key)
 		}
 
@@ -516,39 +508,6 @@ func assertTestFile(t *testing.T, file string, contents string, mode os.FileMode
 	assertTestModTime(t, file)
 }
 
-// TestRunCachedResets checks that --reset replaces a saved output.
-func TestRunCachedResets(t *testing.T) {
-	server := httptest.NewServer(&httpcache.Cache{
-		Logger: slog.New(slog.DiscardHandler),
-		Store:  memory.NewStore(memory.Config{}),
-	})
-	defer server.Close()
-
-	address := strings.TrimPrefix(server.URL, "http://")
-	ctx := context.Background()
-	dir := t.TempDir()
-	output := filepath.Join(dir, "out")
-
-	for _, contents := range []string{"old", "new"} {
-		build := []string{"sh", "-c", `echo "$1" > "$0"`, output, contents}
-		if err := runCached(ctx, address, "key", []string{output}, true, build, io.Discard); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := os.Remove(output); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := restoreArtifact(ctx, address, "key", []string{output}); err != nil {
-		t.Fatal(err)
-	}
-
-	if data, _ := os.ReadFile(output); string(data) != "new\n" {
-		t.Fatalf("got output %q, want %q", data, "new\n")
-	}
-}
-
 // TestRunCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
 // own path, in whatever order they are asked for, and that a key that doesn't hold exactly the
 // outputs asked for restores none of them.
@@ -571,7 +530,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 	build := []string{"sh", "-c", `mkdir -p "$0/bin" "$1" && echo app > "$0/bin/app" && echo deps > "$1/lock" && echo log > "$2"`}
 	build = append(build, outputs...)
 
-	if err := runCached(ctx, address, "key", outputs, false, build, io.Discard); err != nil {
+	if err := runCached(ctx, address, "key", outputs, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -581,7 +540,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 		}
 	}
 
-	if _, err := restoreArtifact(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
+	if err := restoreArtifact(ctx, address, "key", []string{outputs[2], outputs[0], outputs[1]}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -612,7 +571,7 @@ func TestRunCachedSavesEachOutput(t *testing.T) {
 			}
 		}
 
-		if _, err := restoreArtifact(ctx, address, "key", asked); err == nil {
+		if err := restoreArtifact(ctx, address, "key", asked); err == nil {
 			t.Fatalf("restored %s than were saved", name)
 		}
 
@@ -681,7 +640,7 @@ func TestRunCachedRejectsNestedOutputs(t *testing.T) {
 		{filepath.Join(dir, "workspace", "sub"), filepath.Join(dir, "workspace")},
 		{filepath.Join(dir, "workspace"), filepath.Join(dir, "workspace") + "/"},
 	} {
-		err := runCached(context.Background(), "127.0.0.1:1", "key", outputs, false, []string{"touch", ran}, io.Discard)
+		err := runCached(context.Background(), "127.0.0.1:1", "key", outputs, []string{"touch", ran}, io.Discard)
 		if err == nil {
 			t.Fatalf("ran with outputs %q", outputs)
 		}
@@ -731,7 +690,7 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: saved})
 	defer server.Close()
 
-	if err := runCached(ctx, strings.TrimPrefix(server.URL, "http://"), "key", []string{output}, false, build, io.Discard); err != nil {
+	if err := runCached(ctx, strings.TrimPrefix(server.URL, "http://"), "key", []string{output}, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -740,7 +699,7 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 	cut := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: cutSaved})
 	defer cut.Close()
 
-	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", []string{output}, false, []string{"false"}, io.Discard); err == nil {
+	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", []string{output}, []string{"false"}, io.Discard); err == nil {
 		t.Fatal("got no error from a command that fails")
 	}
 
@@ -748,7 +707,7 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 		t.Fatalf("got %v, want the output kept", err)
 	}
 
-	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", []string{output}, false, build, io.Discard); err != nil {
+	if err := runCached(ctx, strings.TrimPrefix(cut.URL, "http://"), "key", []string{output}, build, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
