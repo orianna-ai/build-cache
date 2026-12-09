@@ -116,14 +116,23 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return err
 }
 
-// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads from the
-// read endpoint in one request, and if there's no read endpoint or it fails, from the S3 API, where
-// a large object is downloaded in byte ranges, several at a time, as it's read.
+// maxReadEndpointSize is the size of the largest object read from the read endpoint. Cloudflare
+// doesn't cache larger ones, so they gain nothing from it and are read faster through the S3 API.
+var maxReadEndpointSize int64 = 512 << 20
+
+// Get opens the object at `key`, or returns `store.ErrNotFound` if there's none. It reads an object
+// of up to `maxReadEndpointSize` from the read endpoint in one request. A larger object, or any
+// object if there's no read endpoint or it fails, is read from the S3 API, where a large object is
+// downloaded in byte ranges, several at a time, as it's read.
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	if s.config.ReadEndpoint != "" {
 		body, size, err := s.read(ctx, http.MethodGet, key)
-		if err == nil || errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, store.ErrNotFound) || (err == nil && size <= maxReadEndpointSize) {
 			return body, size, err
+		}
+
+		if err == nil {
+			body.Close()
 		}
 	}
 

@@ -544,6 +544,42 @@ func TestReadEndpoint(t *testing.T) {
 	}
 }
 
+// TestReadEndpointSkipsLargeObjects checks that an object larger than `maxReadEndpointSize` is
+// downloaded through the S3 API in byte ranges rather than from the read endpoint.
+func TestReadEndpointSkipsLargeObjects(t *testing.T) {
+	ctx := context.Background()
+	s, fake, read := newFakeReadEndpoint(t, "secret")
+
+	defer func(size int64) { maxReadEndpointSize = size }(maxReadEndpointSize)
+	maxReadEndpointSize = 1 << 20
+
+	want := bytes.Repeat([]byte("0123456789abcdef"), (20<<20)/16)
+	fake.put(t, "owner/name/key", want)
+
+	body, size, err := s.Get(ctx, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+
+	got, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(got, want) || size != int64(len(want)) {
+		t.Fatalf("got %d bytes (size %d), want the %d bytes stored", len(got), size, len(want))
+	}
+
+	if fake.ranges < 2 {
+		t.Fatalf("got %d range requests, want the object downloaded in several", fake.ranges)
+	}
+
+	if read.requests != 1 {
+		t.Fatalf("got %d requests to the read endpoint, want 1", read.requests)
+	}
+}
+
 // TestReadEndpointFallsBack checks that a read the read endpoint rejects is read from the S3 API.
 func TestReadEndpointFallsBack(t *testing.T) {
 	ctx := context.Background()
