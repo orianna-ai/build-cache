@@ -87,7 +87,7 @@ build-cache run \
   --output DerivedData \
   -- false
 
-# save the outputs as they are
+# save only
 build-cache run \
   --key "$key" \
   --output DerivedData \
