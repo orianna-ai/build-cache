@@ -79,7 +79,7 @@ type keepingStore struct {
 	store.Store
 }
 
-func (keepingStore) Put(context.Context, string, io.Reader, int64) error {
+func (keepingStore) Put(context.Context, string, io.Reader, int64, ...store.PutOption) error {
 	return nil
 }
 
@@ -105,7 +105,9 @@ func (failingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
 	return nil, 0, errUnreachable
 }
 
-func (failingStore) Put(context.Context, string, io.Reader, int64) error { return errUnreachable }
+func (failingStore) Put(context.Context, string, io.Reader, int64, ...store.PutOption) error {
+	return errUnreachable
+}
 
 func (failingStore) Stat(context.Context, string) (int64, error) { return 0, errUnreachable }
 
@@ -135,5 +137,42 @@ func TestStoreErrors(t *testing.T) {
 
 	if recorder.Code != http.StatusBadGateway {
 		t.Errorf("PUT: got status %d, want %d", recorder.Code, http.StatusBadGateway)
+	}
+}
+
+// recordingStore records the options of each Put.
+type recordingStore struct {
+	store.Store
+
+	options map[string]store.PutOptions
+}
+
+func (r *recordingStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
+	r.options[key] = store.NewPutOptions(options)
+
+	return r.Store.Put(ctx, key, body, size, options...)
+}
+
+// TestPutMarksRunEntriesUncacheable checks that entries `build-cache run` saves are stored as
+// `Cache-Control: no-store`, and every other entry with the store's default.
+func TestPutMarksRunEntriesUncacheable(t *testing.T) {
+	recording := &recordingStore{Store: memory.NewStore(memory.Config{}), options: map[string]store.PutOptions{}}
+	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: recording}
+
+	for _, path := range []string{"/run/device-host-snapshot-ios", "/cache/ab/cdef"} {
+		recorder := httptest.NewRecorder()
+		cache.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, path, strings.NewReader("x")))
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s: got status %d, want 200", path, recorder.Code)
+		}
+	}
+
+	if got := recording.options["http/run/device-host-snapshot-ios"].CacheControl; got != "no-store" {
+		t.Errorf("got Cache-Control %q for a run entry, want no-store", got)
+	}
+
+	if got := recording.options["http/cache/ab/cdef"].CacheControl; got != "" {
+		t.Errorf("got Cache-Control %q for a ccache entry, want none", got)
 	}
 }

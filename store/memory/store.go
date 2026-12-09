@@ -52,8 +52,8 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 }
 
 // Put stores `body` at `key` unless there's already an entry there. It fails if `body` isn't
-// `size` bytes, unless `size` is -1.
-func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+// `size` bytes, unless `size` is -1. It ignores `options`, since it doesn't serve entries over HTTP.
+func (m *Store) Put(ctx context.Context, key string, body io.Reader, size int64, _ ...store.PutOption) error {
 	entry, err := io.ReadAll(body)
 	if err != nil {
 		return err

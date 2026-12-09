@@ -246,9 +246,9 @@ func (s *lateStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
 	return nil, 0, store.ErrNotFound
 }
 
-func (s *lateStore) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+func (s *lateStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
 	s.puts++
-	return s.Store.Put(ctx, key, body, size)
+	return s.Store.Put(ctx, key, body, size, options...)
 }
 
 // TestRunCachedKeepsOutputSavedWhileRunning checks that an output another machine saved while the
@@ -703,9 +703,9 @@ type cutStore struct {
 	puts int
 }
 
-func (s *cutStore) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+func (s *cutStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
 	s.puts++
-	return s.Store.Put(ctx, key, body, size)
+	return s.Store.Put(ctx, key, body, size, options...)
 }
 
 func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {

@@ -149,8 +149,10 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 //
 // A body of up to 16 MiB is sent in one `PutObject`, and a larger one in parts, several at a time,
 // as it's read, so its size needn't be known and it can be larger than the 5 GiB a `PutObject` can
-// take. Every request is sent from a buffer, so the SDK can retry one that fails.
-func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+// take. Every request is sent from a buffer, so the SDK can retry one that fails. The object is
+// saved with the `Cache-Control` header in `options`, which R2 sends with it on every read, so the
+// read endpoint's edge cache honors it if its cache rule respects the origin's headers.
+func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
 	s.mutex.Lock()
 	for s.uploads[key] != nil {
 		other := s.uploads[key]
@@ -172,7 +174,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	s.uploads[key] = current
 	s.mutex.Unlock()
 
-	current.err = s.put(ctx, key, body, size)
+	current.err = s.put(ctx, key, body, size, store.NewPutOptions(options))
 
 	s.mutex.Lock()
 	delete(s.uploads, key)
@@ -182,7 +184,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	return current.err
 }
 
-func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64) error {
+func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64, options store.PutOptions) error {
 	if s.exists(ctx, key) {
 		return nil
 	}
@@ -195,6 +197,10 @@ func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64)
 
 	if size >= 0 {
 		input.ContentLength = aws.Int64(size)
+	}
+
+	if options.CacheControl != "" {
+		input.CacheControl = aws.String(options.CacheControl)
 	}
 
 	_, err := s.transfers.UploadObject(ctx, input)

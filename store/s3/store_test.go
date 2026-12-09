@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 	"golang.org/x/sync/errgroup"
@@ -180,6 +182,35 @@ func TestStore(t *testing.T) {
 
 	if _, _, err := s.Get(ctx, "key"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v from get after delete, want store.ErrNotFound", err)
+	}
+}
+
+// TestPutSetsCacheControl checks that an object is saved with the `Cache-Control` header a Put
+// asks for, which R2 then sends with it on every read, and with none by default.
+func TestPutSetsCacheControl(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newFakeS3(t)
+
+	if err := s.Put(ctx, "mutable", strings.NewReader("hello"), 5, store.WithCacheControl("no-store")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Put(ctx, "immutable", strings.NewReader("hello"), 5); err != nil {
+		t.Fatal(err)
+	}
+
+	for key, want := range map[string]string{"mutable": "no-store", "immutable": ""} {
+		output, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
+			Bucket: aws.String("bucket"),
+			Key:    aws.String("owner/name/" + key),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := aws.ToString(output.CacheControl); got != want {
+			t.Errorf("%s: got Cache-Control %q, want %q", key, got, want)
+		}
 	}
 }
 
