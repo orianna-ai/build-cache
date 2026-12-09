@@ -185,8 +185,8 @@ func TestStore(t *testing.T) {
 	}
 }
 
-// TestPutSetsCacheControl checks that an object is saved with the `Cache-Control` header a Put
-// asks for, which R2 then sends with it on every read, and with none by default.
+// TestPutSetsCacheControl checks that an object is saved with the `Cache-Control` a Put asks for,
+// and with none by default.
 func TestPutSetsCacheControl(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newFakeS3(t)

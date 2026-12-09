@@ -22,7 +22,8 @@ type Store interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
 
 	// Put stores the `size` bytes read from `body` at `key`, unless there's already an entry there.
-	// To replace an entry, delete it first. A `size` of -1 means `body` is read to its end.
+	// To replace an entry, delete it first. A `size` of -1 means `body` is read to its end, and
+	// `options` set how the entry is stored.
 	Put(ctx context.Context, key string, body io.Reader, size int64, options PutOptions) error
 
 	// Stat returns the size in bytes of the entry at `key` without reading it. It returns
@@ -30,9 +31,9 @@ type Store interface {
 	Stat(ctx context.Context, key string) (int64, error)
 }
 
-// PutOptions is how `Put` stores an entry.
+// PutOptions are the settings `Put` stores an entry with. The zero value is the store's default.
 type PutOptions struct {
-	// CacheControl is the `Cache-Control` header a store that serves its entries over HTTP sends
-	// with the entry, or "" for its default.
+	// CacheControl is the `Cache-Control` header the entry is served with by a store that serves
+	// its entries over HTTP.
 	CacheControl string
 }

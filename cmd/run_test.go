@@ -549,7 +549,7 @@ func TestRunCachedResets(t *testing.T) {
 	}
 }
 
-// optionsStore records the options of each Put.
+// optionsStore records the options of the last Put.
 type optionsStore struct {
 	store.Store
 	options store.PutOptions
@@ -560,8 +560,7 @@ func (s *optionsStore) Put(ctx context.Context, key string, body io.Reader, size
 	return s.Store.Put(ctx, key, body, size, options)
 }
 
-// TestSaveArtifactIsNoStore checks that a saved output is stored as `Cache-Control: no-store`, so
-// a read endpoint's edge cache doesn't keep it after `--reset` replaces it.
+// TestSaveArtifactIsNoStore checks that saved outputs are stored as `Cache-Control: no-store`.
 func TestSaveArtifactIsNoStore(t *testing.T) {
 	saved := &optionsStore{Store: memory.NewStore(memory.Config{})}
 
