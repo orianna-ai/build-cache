@@ -23,8 +23,8 @@ type Store interface {
 	// it. It returns `ErrNotFound` if there's no entry.
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
 
-	// List yields the entries whose keys start with `prefix`, in key order. If listing fails, it
-	// yields the error and stops.
+	// List yields the entries whose keys start with `prefix`, in no particular order. If listing
+	// fails, it yields the error and stops.
 	List(ctx context.Context, prefix string) iter.Seq2[Entry, error]
 
 	// Put stores the `size` bytes read from `body` at `key`, unless there's already an entry there.

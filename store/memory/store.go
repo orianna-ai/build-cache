@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"iter"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +60,7 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(bytes.NewReader(entry.data)), int64(len(entry.data)), nil
 }
 
-// List yields the entries whose keys start with `prefix`, in key order.
+// List yields the entries whose keys start with `prefix`.
 func (m *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, error] {
 	return func(yield func(store.Entry, error) bool) {
 		m.mutex.RLock()
@@ -74,8 +73,6 @@ func (m *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, 
 		}
 
 		m.mutex.RUnlock()
-
-		slices.SortFunc(entries, func(a, b store.Entry) int { return strings.Compare(a.Key, b.Key) })
 
 		for _, entry := range entries {
 			if !yield(entry, nil) {

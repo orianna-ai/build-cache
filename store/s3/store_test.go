@@ -184,9 +184,9 @@ func TestStore(t *testing.T) {
 	}
 }
 
-// TestList checks that List yields the keys under its prefix, without the store's own prefix and in
-// order. Neither a prefix ending in a slash nor the store's prefix may match keys that only share
-// their start.
+// TestList checks that List yields the keys under its prefix, without the store's own prefix.
+// Neither a prefix ending in a slash nor the store's prefix may match keys that only share their
+// start.
 func TestList(t *testing.T) {
 	ctx := context.Background()
 	s, fake := newFakeS3(t)
@@ -220,6 +220,8 @@ func TestList(t *testing.T) {
 
 			got = append(got, entry.Key)
 		}
+
+		slices.Sort(got)
 
 		if !slices.Equal(got, want) {
 			t.Fatalf("got %q listing %q, want %q", got, prefix, want)
