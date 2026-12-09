@@ -80,6 +80,18 @@ build-cache run \
   --restore-prefix deps- \
   --output DerivedData \
   -- build_my_app
+
+# restore only, exiting 1 on a miss
+build-cache run \
+  --key "$key" \
+  --output DerivedData \
+  -- false
+
+# save the outputs as they are
+build-cache run \
+  --key "$key" \
+  --output DerivedData \
+  -- true
 ```
 
 Export metrics with OpenTelemetry's standard environment variables:
