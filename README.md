@@ -61,6 +61,7 @@ build-cache ready --wait
 Cache a command's output under a key, or restore it if it's already cached:
 
 ```sh
+# single output
 build-cache run \
   --key "$key" \
   --output build/MyApp.app \
