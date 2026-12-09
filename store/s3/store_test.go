@@ -186,10 +186,16 @@ func TestStore(t *testing.T) {
 }
 
 // TestPutSetsCacheControl checks that an object is saved with the `Cache-Control` a Put asks for,
-// and with none by default.
+// or the config's when it asks for none, and with none when neither sets one.
 func TestPutSetsCacheControl(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newFakeS3(t)
+
+	if err := s.Put(ctx, "plain", strings.NewReader("hello"), 5, store.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.config.CacheControl = "max-age=2592000"
 
 	if err := s.Put(ctx, "mutable", strings.NewReader("hello"), 5, store.PutOptions{CacheControl: "no-store"}); err != nil {
 		t.Fatal(err)
@@ -199,7 +205,7 @@ func TestPutSetsCacheControl(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for key, want := range map[string]string{"mutable": "no-store", "immutable": ""} {
+	for key, want := range map[string]string{"plain": "", "mutable": "no-store", "immutable": "max-age=2592000"} {
 		output, err := s.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
 			Bucket: aws.String("bucket"),
 			Key:    aws.String("owner/name/" + key),

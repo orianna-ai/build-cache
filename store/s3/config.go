@@ -6,6 +6,9 @@ type Config struct {
 	// Bucket is the name of the bucket.
 	Bucket string
 
+	// CacheControl is the `Cache-Control` objects are saved with when a `Put` doesn't set one.
+	CacheControl string
+
 	// Endpoint is the URL of a service that speaks S3's API, such as Cloudflare R2. The default is
 	// AWS.
 	Endpoint string

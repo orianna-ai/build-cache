@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -150,7 +151,8 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 // A body of up to 16 MiB is sent in one `PutObject`, and a larger one in parts, several at a time,
 // as it's read, so its size needn't be known and it can be larger than the 5 GiB a `PutObject` can
 // take. Every request is sent from a buffer, so the SDK can retry one that fails. The object is
-// saved with `options.CacheControl` as its `Cache-Control`, which R2 sends with it on every read.
+// saved with `options.CacheControl` as its `Cache-Control`, or the config's if that's empty, which
+// R2 sends with it on every read.
 func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64, options store.PutOptions) error {
 	s.mutex.Lock()
 	for s.uploads[key] != nil {
@@ -198,8 +200,8 @@ func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64,
 		input.ContentLength = aws.Int64(size)
 	}
 
-	if options.CacheControl != "" {
-		input.CacheControl = aws.String(options.CacheControl)
+	if cacheControl := cmp.Or(options.CacheControl, s.config.CacheControl); cacheControl != "" {
+		input.CacheControl = aws.String(cacheControl)
 	}
 
 	_, err := s.transfers.UploadObject(ctx, input)

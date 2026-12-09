@@ -30,6 +30,7 @@ func init() {
 	serveCmd.AddCommand(serveS3Cmd)
 
 	serveS3Cmd.Flags().StringVar(&serveS3Config.Bucket, "bucket", "", "name of the bucket")
+	serveS3Cmd.Flags().StringVar(&serveS3Config.CacheControl, "cache-control", "max-age=2592000", "cache-control header to save entries with when the request that writes one sets none")
 	serveS3Cmd.Flags().StringVar(&serveS3Config.Endpoint, "endpoint", "", "url of a service that speaks s3's api to use instead of aws")
 	serveS3Cmd.Flags().IntVar(&serveS3Config.MaxConnections, "max-connections", 256, "maximum number of concurrent connections to the bucket's host")
 	serveS3Cmd.Flags().StringVar(&serveS3Config.ReadEndpoint, "read-endpoint", "", "url to read entries from instead of the s3 api, such as the bucket's custom domain")
