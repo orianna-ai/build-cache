@@ -30,6 +30,8 @@ func init() {
 	setupCmd.AddCommand(setupBazelCmd)
 }
 
+// setupBazel writes a bazelrc that points Bazel at the HTTP cache, or from Bazel 8.7 at the Bazel
+// cache, and imports it from ~/.bazelrc. It sets no variables.
 func setupBazel(bazelAddress string, httpAddress string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -75,6 +77,7 @@ common --incompatible_remote_local_fallback_for_remote_cache
 	return "", importBazelrc(filepath.Join(home, ".bazelrc"), path)
 }
 
+// importBazelrc adds a `try-import` of `path` to `bazelrc`, unless it already has one.
 func importBazelrc(bazelrc string, path string) error {
 	line := "try-import " + path
 

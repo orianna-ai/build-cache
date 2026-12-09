@@ -23,6 +23,7 @@ func init() {
 	setupCmd.AddCommand(setupNxCmd)
 }
 
+// setupNx returns the shell code that points Nx at the HTTP cache.
 func setupNx(httpAddress string) (string, error) {
 	return fmt.Sprintf(`
 [ -n "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-}" ] || export NX_SELF_HOSTED_REMOTE_CACHE_SERVER='http://%s/nx'

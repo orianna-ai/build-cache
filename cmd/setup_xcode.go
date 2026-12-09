@@ -31,6 +31,9 @@ func init() {
 	setupCmd.AddCommand(setupXcodeCmd)
 }
 
+// setupXcode writes an xcconfig that turns on compilation caching against the LLVM cache. It
+// includes it from the xcconfig `XCODE_XCCONFIG_FILE` already names, or returns the shell code that
+// sets it.
 func setupXcode(llvmSocket string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -63,6 +66,7 @@ COMPILATION_CACHE_REMOTE_SERVICE_PATH = %s
 `, shellescape.Quote(path)), nil
 }
 
+// includeXcconfig adds an `#include?` of `path` to `xcconfig`, unless it already has one.
 func includeXcconfig(xcconfig string, path string) error {
 	line := `#include? "` + path + `"`
 

@@ -210,8 +210,8 @@ func (failingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
 	return nil, 0, errUnreachable
 }
 
-func (failingStore) List(context.Context, string) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) { yield("", errUnreachable) }
+func (failingStore) List(context.Context, string) iter.Seq2[store.Entry, error] {
+	return func(yield func(store.Entry, error) bool) { yield(store.Entry{}, errUnreachable) }
 }
 
 func (failingStore) Put(context.Context, string, io.Reader, int64) error { return errUnreachable }

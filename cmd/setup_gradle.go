@@ -25,6 +25,7 @@ func init() {
 	setupCmd.AddCommand(setupGradleCmd)
 }
 
+// setupGradle writes the init script that points Gradle at the HTTP cache. It sets no variables.
 func setupGradle(httpAddress string) (string, error) {
 	home := os.Getenv("GRADLE_USER_HOME")
 	if home == "" {

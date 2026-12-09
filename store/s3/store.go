@@ -183,6 +183,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64)
 	return current.err
 }
 
+// put uploads `body` to `key` unless the bucket already has an object there.
 func (s *Store) put(ctx context.Context, key string, body io.Reader, size int64) error {
 	if s.exists(ctx, key) {
 		return nil
@@ -218,10 +219,9 @@ func (s *Store) exists(ctx context.Context, key string) bool {
 	return err == nil
 }
 
-// List yields the keys that start with `prefix`, in byte order. It lists the bucket through the S3
-// API, because the read endpoint can only read objects.
-func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error] {
-	return func(yield func(string, error) bool) {
+// List yields the objects whose keys start with `prefix`, listed through the S3 API.
+func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, error] {
+	return func(yield func(store.Entry, error) bool) {
 		root := s.key("")
 		if root != "" {
 			root += "/"
@@ -235,12 +235,17 @@ func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error
 		for pages.HasMorePages() {
 			page, err := pages.NextPage(ctx)
 			if err != nil {
-				yield("", err)
+				yield(store.Entry{}, err)
 				return
 			}
 
 			for _, object := range page.Contents {
-				if !yield(strings.TrimPrefix(aws.ToString(object.Key), root), nil) {
+				entry := store.Entry{
+					Key:      strings.TrimPrefix(aws.ToString(object.Key), root),
+					Modified: aws.ToTime(object.LastModified),
+				}
+
+				if !yield(entry, nil) {
 					return
 				}
 			}
@@ -319,12 +324,14 @@ type drainingBody struct {
 	io.ReadCloser
 }
 
+// Close drains up to 256 KiB of the response, then closes it.
 func (b drainingBody) Close() error {
 	_, _ = io.CopyN(io.Discard, b.ReadCloser, 256<<10)
 
 	return b.ReadCloser.Close()
 }
 
+// key is the bucket key for the store key `key`, under the configured prefix.
 func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
 }

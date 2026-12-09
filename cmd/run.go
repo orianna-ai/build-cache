@@ -56,6 +56,9 @@ func init() {
 	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
 }
 
+// runCached restores `outputs` from the entry at `key`, or runs `command` and saves them there if
+// it succeeds. With `reset`, or if the entry is corrupt, it runs `command` and replaces the entry.
+// Failing to reach the cache is only reported to `stderr`, so it never fails the build.
 func runCached(
 	ctx context.Context,
 	httpAddress string,
@@ -104,6 +107,7 @@ func runCached(
 	return nil
 }
 
+// checkOutputs fails if one output is inside another, since restoring one would replace the other.
 func checkOutputs(outputs []string) error {
 	for i, output := range outputs {
 		for _, other := range outputs[i+1:] {
@@ -122,6 +126,7 @@ func checkOutputs(outputs []string) error {
 	return nil
 }
 
+// deleteArtifact removes the entry at `key`.
 func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -141,6 +146,7 @@ func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
 	return nil
 }
 
+// artifactExists reports whether there's an entry at `key`, treating a failed request as none.
 func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	request, err := http.NewRequestWithContext(ctx, http.MethodHead, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -156,10 +162,13 @@ func artifactExists(ctx context.Context, httpAddress string, key string) bool {
 	return response.StatusCode == http.StatusOK
 }
 
+// artifactURL is the URL of the entry at `key` in the HTTP cache at `httpAddress`.
 func artifactURL(httpAddress string, key string) string {
 	return "http://" + httpAddress + "/run/" + url.PathEscape(key)
 }
 
+// saveArtifact streams `outputs` to the entry at `key` as they're packed, without writing the
+// archive to disk first.
 func saveArtifact(ctx context.Context, httpAddress string, key string, outputs []string) error {
 	for _, output := range outputs {
 		if _, err := os.Lstat(output); err != nil {
@@ -192,6 +201,7 @@ func saveArtifact(ctx context.Context, httpAddress string, key string, outputs [
 	return nil
 }
 
+// packOutputs writes `outputs` to `writer` as a zstd-compressed tar archive.
 func packOutputs(writer io.Writer, outputs []string) error {
 	zstdWriter, err := zstd.NewWriter(writer, zstd.WithEncoderLevel(zstd.SpeedFastest))
 	if err != nil {
@@ -213,10 +223,13 @@ func packOutputs(writer io.Writer, outputs []string) error {
 	return zstdWriter.Close()
 }
 
+// outputName is the name an output is archived under, which unpacking matches it by.
 func outputName(output string) string {
 	return filepath.ToSlash(filepath.Clean(output))
 }
 
+// packOutput archives the file or directory `output` under `name`, keeping its permissions,
+// modification times and symlinks.
 func packOutput(tarWriter *tar.Writer, output string, name string) error {
 	return filepath.WalkDir(output, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -275,6 +288,9 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 	})
 }
 
+// restoreArtifact replaces `outputs` with the ones in the entry at `key`, or returns
+// `store.ErrNotFound` if there's none. It reports the entry as corrupt if it downloaded in full but
+// didn't unpack, so the caller replaces it, rather than when the download was cut short.
 func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) (corrupt bool, err error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)
 	if err != nil {
@@ -303,6 +319,9 @@ func restoreArtifact(ctx context.Context, httpAddress string, key string, output
 	return downloadErr == nil, err
 }
 
+// unpackOutputs unpacks every output in the archive next to where it goes, and only once all of
+// them have unpacked moves each into place, so an archive that fails to unpack leaves the outputs
+// as they were.
 func unpackOutputs(reader io.Reader, outputs []string) error {
 	zstdReader, err := zstd.NewReader(reader)
 	if err != nil {
@@ -378,6 +397,7 @@ type tarEntries struct {
 	unread bool
 }
 
+// Next returns the next entry, or the last one again if it was unread.
 func (t *tarEntries) Next() (*tar.Header, error) {
 	if t.unread {
 		t.unread = false
@@ -391,10 +411,13 @@ func (t *tarEntries) Next() (*tar.Header, error) {
 	return header, err
 }
 
+// Unread makes the next `Next` return the entry the last one returned.
 func (t *tarEntries) Unread() {
 	t.unread = true
 }
 
+// unpackOutput unpacks the file or directory `header` starts into a temporary path in `dir`, and
+// returns that path. A directory's entries are those that follow it under `prefix`.
 func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix string) (string, error) {
 	switch header.Typeflag {
 	case tar.TypeDir:
@@ -433,6 +456,9 @@ func unpackOutput(entries *tarEntries, header *tar.Header, dir string, prefix st
 	}
 }
 
+// unpackDirectory unpacks the entries under `prefix` into `dir`, which none of them can escape. It
+// sets each directory's permissions and modification time last, since a read-only directory can't
+// be unpacked into and unpacking into one changes its modification time.
 func unpackDirectory(entries *tarEntries, dir string, rootHeader *tar.Header, prefix string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -498,6 +524,7 @@ func unpackDirectory(entries *tarEntries, dir string, rootHeader *tar.Header, pr
 	return nil
 }
 
+// writeFile writes `contents` to `file` with the permissions in `header`, and closes it.
 func writeFile(file *os.File, header *tar.Header, contents io.Reader) error {
 	_, err := io.Copy(file, contents)
 
