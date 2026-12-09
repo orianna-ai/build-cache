@@ -5,6 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"iter"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/orianna-ai/build-cache/store"
@@ -49,6 +52,30 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	}
 
 	return io.NopCloser(bytes.NewReader(entry)), int64(len(entry)), nil
+}
+
+// List yields the keys that start with `prefix`, in byte order.
+func (m *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		m.mutex.RLock()
+
+		var keys []string
+		for key := range m.entries {
+			if strings.HasPrefix(key, prefix) {
+				keys = append(keys, key)
+			}
+		}
+
+		m.mutex.RUnlock()
+
+		slices.Sort(keys)
+
+		for _, key := range keys {
+			if !yield(key, nil) {
+				return
+			}
+		}
+	}
 }
 
 // Put stores `body` at `key` unless there's already an entry there. It fails if `body` isn't

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,5 +60,38 @@ func TestPutKeepsExistingEntries(t *testing.T) {
 		if got := s.entries[key]; string(got) != want {
 			t.Fatalf("got %q at %q, want %q", got, key, want)
 		}
+	}
+}
+
+// TestList checks that List yields only the keys under its prefix, in order, and stops when the
+// caller does.
+func TestList(t *testing.T) {
+	ctx := context.Background()
+	s := NewStore(Config{Entries: map[string][]byte{
+		"run/b":   nil,
+		"run/a":   nil,
+		"runner":  nil,
+		"http/ab": nil,
+	}})
+
+	var keys []string
+	for key, err := range s.List(ctx, "run/") {
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		keys = append(keys, key)
+	}
+
+	if !slices.Equal(keys, []string{"run/a", "run/b"}) {
+		t.Fatalf("got %q, want [run/a run/b]", keys)
+	}
+
+	for key := range s.List(ctx, "") {
+		if key != "http/ab" {
+			t.Fatalf("got %q first, want http/ab", key)
+		}
+
+		break
 	}
 }
