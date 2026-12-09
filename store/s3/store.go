@@ -185,13 +185,23 @@ func (s *Store) readRanges(ctx context.Context, key string) (io.ReadCloser, int6
 			return nil, 0, fmt.Errorf("GET %s: no strong ETag to read the rest of the object by", response.Request.URL)
 		}
 
+		// The first part is read before the rest is requested, so that its connection is free for
+		// the rest's request.
+		part, err := io.ReadAll(first)
+		first.Close()
+		if err != nil {
+			return nil, 0, fmt.Errorf("GET %s: %w", response.Request.URL, err)
+		}
+
 		rest, err := s.readRest(ctx, key, etag, end+1, size)
 		if err != nil {
-			first.Close()
 			return nil, 0, err
 		}
 
-		return readCloser{io.MultiReader(first, rest), first, rest}, size, nil
+		return struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(part), rest), rest}, size, nil
 
 	case http.StatusRequestedRangeNotSatisfiable:
 		first.Close()
@@ -457,16 +467,4 @@ func (b drainingBody) Close() error {
 // key is the bucket key for the store key `key`, under the configured prefix.
 func (s *Store) key(key string) string {
 	return path.Join(s.config.Prefix, key)
-}
-
-// readCloser reads an object from the response for its first bytes, then from its rest, and closes
-// both.
-type readCloser struct {
-	io.Reader
-	first io.Closer
-	rest  io.Closer
-}
-
-func (r readCloser) Close() error {
-	return errors.Join(r.first.Close(), r.rest.Close())
 }

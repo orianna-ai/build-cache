@@ -539,7 +539,7 @@ func (f *fakeReadEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 	http.ServeContent(writer, request, "", time.Time{}, bytes.NewReader(object))
 }
 
-func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEndpoint) {
+func newFakeReadEndpoint(t *testing.T, key string, configure ...func(*Config)) (*Store, *fakeS3, *fakeReadEndpoint) {
 	fake := newFake(t)
 	read := &fakeReadEndpoint{key: key, s3: fake}
 
@@ -549,14 +549,19 @@ func newFakeReadEndpoint(t *testing.T, key string) (*Store, *fakeS3, *fakeReadEn
 	readServer := httptest.NewServer(read)
 	t.Cleanup(readServer.Close)
 
-	s, err := NewStore(context.Background(), Config{
+	config := Config{
 		Bucket:       "bucket",
 		Endpoint:     s3Server.URL,
 		Prefix:       "owner/name",
 		ReadEndpoint: readServer.URL + "/",
 		ReadHeaders:  map[string]string{"x-build-cache-key": "secret"},
 		Region:       "auto",
-	})
+	}
+	for _, f := range configure {
+		f(&config)
+	}
+
+	s, err := NewStore(context.Background(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,6 +625,35 @@ func TestReadEndpointReadsTheRestOfLargeObjects(t *testing.T) {
 
 	if read.ranges != 2 || fake.ranges != 0 {
 		t.Fatalf("got %d range requests to the read endpoint and %d to S3, want 2 and 0", read.ranges, fake.ranges)
+	}
+}
+
+// TestReadEndpointReadsTheRestOverOneConnection checks that the rest of a large object is read
+// when the read endpoint allows one HTTP/1.1 connection, which the first part's request holds.
+func TestReadEndpointReadsTheRestOverOneConnection(t *testing.T) {
+	s, fake, read := newFakeReadEndpoint(t, "secret", func(config *Config) { config.MaxConnections = 1 })
+
+	defer func(size int64) { readPartSize = size }(readPartSize)
+	readPartSize = 1 << 20
+
+	want := bytes.Repeat([]byte("0123456789abcdef"), (4<<20)/16)
+	fake.put(t, "owner/name/key", want)
+
+	done := make(chan struct{})
+	var got []byte
+	go func() {
+		defer close(done)
+		got, _ = readAll(t, s)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the read is waiting for a connection its own first part holds")
+	}
+
+	if !bytes.Equal(got, want) || read.ranges != 2 {
+		t.Fatalf("got %d bytes over %d range requests, want the %d bytes stored over 2", len(got), read.ranges, len(want))
 	}
 }
 
