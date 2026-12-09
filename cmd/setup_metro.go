@@ -26,6 +26,8 @@ func init() {
 	setupCmd.AddCommand(setupMetroCmd)
 }
 
+// setupMetro writes a Metro config that adds the HTTP cache to a project's own config, and returns
+// the shell code that points Expo at it.
 func setupMetro(httpAddress string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
