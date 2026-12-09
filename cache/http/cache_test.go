@@ -39,8 +39,7 @@ func TestCache(t *testing.T) {
 		{name: "cleaned", method: http.MethodGet, path: "/cache/ab/../ab/cdef", wantStatus: http.StatusOK, wantBody: "hello"},
 		{name: "chunked put", method: http.MethodPut, path: "/chunked", body: io.MultiReader(strings.NewReader("hi")), wantStatus: http.StatusOK},
 		{name: "chunked hit", method: http.MethodGet, path: "/chunked", wantStatus: http.StatusOK, wantBody: "hi"},
-		{name: "delete", method: http.MethodDelete, path: "/cache/ab/cdef", wantStatus: http.StatusOK},
-		{name: "deleted", method: http.MethodGet, path: "/cache/ab/cdef", wantStatus: http.StatusNotFound},
+		{name: "delete", method: http.MethodDelete, path: "/cache/ab/cdef", wantStatus: http.StatusMethodNotAllowed},
 		{name: "post", method: http.MethodPost, path: "/cache/ab/cdef", wantStatus: http.StatusMethodNotAllowed},
 		{name: "turborepo status", method: http.MethodGet, path: "/turbo/v8/artifacts/status", wantStatus: http.StatusOK, wantBody: `{"status":"enabled"}`},
 		{name: "other status", method: http.MethodGet, path: "/gradle/v8/artifacts/status", wantStatus: http.StatusNotFound},
@@ -216,8 +215,6 @@ func TestPutReadsSkippedBody(t *testing.T) {
 // failingStore is a store that can't be reached.
 type failingStore struct{}
 
-func (failingStore) Delete(context.Context, string) error { return errUnreachable }
-
 func (failingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
 	return nil, 0, errUnreachable
 }
@@ -232,16 +229,15 @@ func (failingStore) Stat(context.Context, string) (int64, error) { return 0, err
 
 var errUnreachable = errors.New("unreachable")
 
-// TestStoreErrors checks that a read the store fails is a miss, a write it fails is accepted only
-// for Nx, and a delete still reports the error.
+// TestStoreErrors checks that a read the store fails is a miss, and a write it fails is accepted only
+// for Nx.
 func TestStoreErrors(t *testing.T) {
 	cache := &Cache{Logger: slog.New(slog.DiscardHandler), Store: failingStore{}}
 
 	for method, want := range map[string]int{
-		http.MethodGet:    http.StatusNotFound,
-		http.MethodHead:   http.StatusNotFound,
-		http.MethodPut:    http.StatusOK,
-		http.MethodDelete: http.StatusBadGateway,
+		http.MethodGet:  http.StatusNotFound,
+		http.MethodHead: http.StatusNotFound,
+		http.MethodPut:  http.StatusOK,
 	} {
 		recorder := httptest.NewRecorder()
 		cache.ServeHTTP(recorder, httptest.NewRequest(method, "/nx/v1/cache/123", strings.NewReader("x")))

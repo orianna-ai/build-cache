@@ -292,10 +292,8 @@ func TestWriteCorrupt(t *testing.T) {
 	}
 }
 
-// TestCorruptEntry checks that an entry the store returns that isn't what its name says is a miss,
-// and is deleted so that it's stored again.
+// TestCorruptEntry checks that an entry the store returns that isn't what its name says is a miss.
 func TestCorruptEntry(t *testing.T) {
-	ctx := context.Background()
 	data := []byte("hello")
 
 	s := memory.NewStore(memory.Config{
@@ -305,10 +303,6 @@ func TestCorruptEntry(t *testing.T) {
 
 	if _, err := read(t, conn, &bytestream.ReadRequest{ResourceName: fmt.Sprintf("blobs/%s/%d", hashOf(data), len(data))}); status.Code(err) != codes.NotFound {
 		t.Fatalf("got %v, want NotFound", err)
-	}
-
-	if _, err := s.Stat(ctx, "bazel/chunks/"+hashOf(data)); err != store.ErrNotFound {
-		t.Fatalf("got %v, want the entry to be deleted", err)
 	}
 }
 

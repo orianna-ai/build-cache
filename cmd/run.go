@@ -25,7 +25,6 @@ import (
 var (
 	runKey     string
 	runOutputs []string
-	runReset   bool
 )
 
 var runCmd = &cobra.Command{
@@ -34,7 +33,7 @@ var runCmd = &cobra.Command{
 	Long:  "Restore the outputs saved under the key, or run the command and save them. A cache that can't be reached never fails the build. It exits with the command's status, or 0 if the outputs were restored.",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		err := runCached(cmd.Context(), httpAddress, runKey, runOutputs, runReset, args, cmd.ErrOrStderr())
+		err := runCached(cmd.Context(), httpAddress, runKey, runOutputs, args, cmd.ErrOrStderr())
 
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -50,21 +49,19 @@ func init() {
 
 	runCmd.Flags().StringVar(&runKey, "key", "", "key the outputs are saved under")
 	runCmd.Flags().StringArrayVar(&runOutputs, "output", nil, "file or directory the command outputs, repeated for each one")
-	runCmd.Flags().BoolVar(&runReset, "reset", false, "run the command and replace the outputs saved under the key")
 
 	cobra.CheckErr(runCmd.MarkFlagRequired("key"))
 	cobra.CheckErr(runCmd.MarkFlagRequired("output"))
 }
 
 // runCached restores `outputs` from the entry at `key`, or runs `command` and saves them there if
-// it succeeds. With `reset`, or if the entry is corrupt, it runs `command` and replaces the entry.
-// Failing to reach the cache is only reported to `stderr`, so it never fails the build.
+// it succeeds and there's no entry yet. Failing to reach the cache, or an entry that doesn't
+// unpack, is only reported to `stderr`, so it never fails the build.
 func runCached(
 	ctx context.Context,
 	httpAddress string,
 	key string,
 	outputs []string,
-	reset bool,
 	command []string,
 	stderr io.Writer,
 ) error {
@@ -72,11 +69,7 @@ func runCached(
 		return err
 	}
 
-	corrupt, restoreErr := false, store.ErrNotFound
-	if !reset {
-		corrupt, restoreErr = restoreArtifact(ctx, httpAddress, key, outputs)
-	}
-
+	restoreErr := restoreArtifact(ctx, httpAddress, key, outputs)
 	if restoreErr == nil {
 		return nil
 	} else if !errors.Is(restoreErr, store.ErrNotFound) {
@@ -92,11 +85,7 @@ func runCached(
 		return err
 	}
 
-	if reset || corrupt {
-		if err := deleteArtifact(ctx, httpAddress, key); err != nil {
-			fmt.Fprintf(stderr, "build-cache: failed to delete %s: %v\n", key, err)
-		}
-	} else if artifactExists(ctx, httpAddress, key) {
+	if artifactExists(ctx, httpAddress, key) {
 		return nil
 	}
 
@@ -121,26 +110,6 @@ func checkOutputs(outputs []string) error {
 				return fmt.Errorf("%s and %s overlap", output, other)
 			}
 		}
-	}
-
-	return nil
-}
-
-// deleteArtifact removes the entry at `key`.
-func deleteArtifact(ctx context.Context, httpAddress string, key string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, artifactURL(httpAddress, key), nil)
-	if err != nil {
-		return err
-	}
-
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	response.Body.Close()
-
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("failed to delete %s: %s", key, response.Status)
 	}
 
 	return nil
@@ -289,34 +258,26 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 }
 
 // restoreArtifact replaces `outputs` with the ones in the entry at `key`, or returns
-// `store.ErrNotFound` if there's none. It reports the entry as corrupt if it downloaded in full but
-// didn't unpack, so the caller replaces it, rather than when the download was cut short.
-func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) (corrupt bool, err error) {
+// `store.ErrNotFound` if there's none.
+func restoreArtifact(ctx context.Context, httpAddress string, key string, outputs []string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, artifactURL(httpAddress, key), nil)
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusNotFound {
-		return false, store.ErrNotFound
+		return store.ErrNotFound
 	} else if response.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("failed to restore %s: %s", key, response.Status)
+		return fmt.Errorf("failed to restore %s: %s", key, response.Status)
 	}
 
-	err = unpackOutputs(response.Body, outputs)
-	if err == nil {
-		return false, nil
-	}
-
-	_, downloadErr := io.Copy(io.Discard, response.Body)
-
-	return downloadErr == nil, err
+	return unpackOutputs(response.Body, outputs)
 }
 
 // unpackOutputs unpacks every output in the archive next to where it goes, and only once all of
