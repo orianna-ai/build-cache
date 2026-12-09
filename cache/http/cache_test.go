@@ -79,7 +79,7 @@ type keepingStore struct {
 	store.Store
 }
 
-func (keepingStore) Put(context.Context, string, io.Reader, int64, ...store.PutOption) error {
+func (keepingStore) Put(context.Context, string, io.Reader, int64, store.PutOptions) error {
 	return nil
 }
 
@@ -105,7 +105,7 @@ func (failingStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
 	return nil, 0, errUnreachable
 }
 
-func (failingStore) Put(context.Context, string, io.Reader, int64, ...store.PutOption) error {
+func (failingStore) Put(context.Context, string, io.Reader, int64, store.PutOptions) error {
 	return errUnreachable
 }
 
@@ -147,10 +147,10 @@ type recordingStore struct {
 	options map[string]store.PutOptions
 }
 
-func (r *recordingStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
-	r.options[key] = store.NewPutOptions(options)
+func (r *recordingStore) Put(ctx context.Context, key string, body io.Reader, size int64, options store.PutOptions) error {
+	r.options[key] = options
 
-	return r.Store.Put(ctx, key, body, size, options...)
+	return r.Store.Put(ctx, key, body, size, options)
 }
 
 // TestPutPassesCacheControl checks that an entry is stored with the request's `Cache-Control`

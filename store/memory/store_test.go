@@ -47,11 +47,11 @@ func TestPutKeepsExistingEntries(t *testing.T) {
 	ctx := context.Background()
 	s := NewStore(Config{Entries: map[string][]byte{"key": []byte("saved")}})
 
-	if err := s.Put(ctx, "key", strings.NewReader("new"), 3); err != nil {
+	if err := s.Put(ctx, "key", strings.NewReader("new"), 3, store.PutOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.Put(ctx, "other", strings.NewReader("new"), 3); err != nil {
+	if err := s.Put(ctx, "other", strings.NewReader("new"), 3, store.PutOptions{}); err != nil {
 		t.Fatal(err)
 	}
 

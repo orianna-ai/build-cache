@@ -152,7 +152,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 // take. Every request is sent from a buffer, so the SDK can retry one that fails. The object is
 // saved with the `Cache-Control` header in `options`, which R2 sends with it on every read, so the
 // read endpoint's edge cache honors it if its cache rule respects the origin's headers.
-func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
+func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64, options store.PutOptions) error {
 	s.mutex.Lock()
 	for s.uploads[key] != nil {
 		other := s.uploads[key]
@@ -174,7 +174,7 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, size int64,
 	s.uploads[key] = current
 	s.mutex.Unlock()
 
-	current.err = s.put(ctx, key, body, size, store.NewPutOptions(options))
+	current.err = s.put(ctx, key, body, size, options)
 
 	s.mutex.Lock()
 	delete(s.uploads, key)

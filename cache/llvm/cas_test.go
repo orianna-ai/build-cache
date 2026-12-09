@@ -319,7 +319,7 @@ func TestCASCorrupt(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := cas.Store.Put(ctx, objectKey(id), bytes.NewReader(corrupted), int64(len(corrupted))); err != nil {
+			if err := cas.Store.Put(ctx, objectKey(id), bytes.NewReader(corrupted), int64(len(corrupted)), store.PutOptions{}); err != nil {
 				t.Fatal(err)
 			}
 

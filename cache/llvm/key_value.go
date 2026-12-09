@@ -52,7 +52,7 @@ func (k *keyValueService) PutValue(
 ) (*keyvaluev1.PutValueResponse, error) {
 	value, err := proto.Marshal(request.GetValue())
 	if err == nil {
-		err = k.Store.Put(ctx, valueKey(request.GetKey()), bytes.NewReader(value), int64(len(value)))
+		err = k.Store.Put(ctx, valueKey(request.GetKey()), bytes.NewReader(value), int64(len(value)), store.PutOptions{})
 	}
 
 	if err != nil {

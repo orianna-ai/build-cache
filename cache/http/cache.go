@@ -146,12 +146,9 @@ func (c *Cache) get(writer http.ResponseWriter, request *http.Request, key strin
 // entry already exists, so the client can finish sending it rather than lose the connection.
 // The entry is stored with the request's `Cache-Control` header, if it has one.
 func (c *Cache) put(request *http.Request, key string) error {
-	var options []store.PutOption
-	if value := request.Header.Get("Cache-Control"); value != "" {
-		options = append(options, store.WithCacheControl(value))
-	}
-
-	err := c.Store.Put(request.Context(), key, request.Body, request.ContentLength, options...)
+	err := c.Store.Put(request.Context(), key, request.Body, request.ContentLength, store.PutOptions{
+		CacheControl: request.Header.Get("Cache-Control"),
+	})
 	_, _ = io.Copy(io.Discard, request.Body)
 
 	return err

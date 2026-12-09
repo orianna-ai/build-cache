@@ -23,36 +23,16 @@ type Store interface {
 
 	// Put stores the `size` bytes read from `body` at `key`, unless there's already an entry there.
 	// To replace an entry, delete it first. A `size` of -1 means `body` is read to its end.
-	Put(ctx context.Context, key string, body io.Reader, size int64, options ...PutOption) error
+	Put(ctx context.Context, key string, body io.Reader, size int64, options PutOptions) error
 
 	// Stat returns the size in bytes of the entry at `key` without reading it. It returns
 	// `ErrNotFound` if there's no entry.
 	Stat(ctx context.Context, key string) (int64, error)
 }
 
-// PutOption sets how `Put` stores an entry.
-type PutOption func(*PutOptions)
-
-// PutOptions are what a `Put`'s options set.
+// PutOptions is how `Put` stores an entry.
 type PutOptions struct {
 	// CacheControl is the `Cache-Control` header a store that serves its entries over HTTP sends
 	// with the entry, or "" for its default.
 	CacheControl string
-}
-
-// WithCacheControl serves the entry with `value` as its `Cache-Control` header.
-func WithCacheControl(value string) PutOption {
-	return func(options *PutOptions) {
-		options.CacheControl = value
-	}
-}
-
-// NewPutOptions applies `options` in order.
-func NewPutOptions(options []PutOption) PutOptions {
-	var result PutOptions
-	for _, option := range options {
-		option(&result)
-	}
-
-	return result
 }

@@ -144,7 +144,7 @@ func TestStore(t *testing.T) {
 	}
 
 	body := io.MultiReader(strings.NewReader("hello "), strings.NewReader("world"))
-	if err := s.Put(ctx, "key", body, 11); err != nil {
+	if err := s.Put(ctx, "key", body, 11, store.PutOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,11 +191,11 @@ func TestPutSetsCacheControl(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newFakeS3(t)
 
-	if err := s.Put(ctx, "mutable", strings.NewReader("hello"), 5, store.WithCacheControl("no-store")); err != nil {
+	if err := s.Put(ctx, "mutable", strings.NewReader("hello"), 5, store.PutOptions{CacheControl: "no-store"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.Put(ctx, "immutable", strings.NewReader("hello"), 5); err != nil {
+	if err := s.Put(ctx, "immutable", strings.NewReader("hello"), 5, store.PutOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -229,7 +229,7 @@ func TestPutRetriesThrottledUploads(t *testing.T) {
 			s, fake := newFakeS3(t)
 			fake.throttled = 1
 
-			if err := s.Put(context.Background(), "key", body(), 11); err != nil {
+			if err := s.Put(context.Background(), "key", body(), 11, store.PutOptions{}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -250,7 +250,7 @@ func TestPutKeepsExistingObjects(t *testing.T) {
 			s, fake := newFakeS3(t)
 			fake.put(t, "owner/name/key", []byte("saved"))
 
-			if err := s.Put(ctx, "key", bytes.NewReader(make([]byte, size)), -1); err != nil {
+			if err := s.Put(ctx, "key", bytes.NewReader(make([]byte, size)), -1, store.PutOptions{}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -258,7 +258,7 @@ func TestPutKeepsExistingObjects(t *testing.T) {
 				t.Fatalf("got %d bytes, want the saved object kept", len(object))
 			}
 
-			if err := s.Put(ctx, "other", bytes.NewReader(make([]byte, size)), -1); err != nil {
+			if err := s.Put(ctx, "other", bytes.NewReader(make([]byte, size)), -1, store.PutOptions{}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -275,7 +275,7 @@ func TestPutChecksThrottledUploads(t *testing.T) {
 	s, fake := newFakeS3(t)
 	fake.throttled = 100
 
-	if err := s.Put(ctx, "missing", strings.NewReader("hello"), 5); err == nil {
+	if err := s.Put(ctx, "missing", strings.NewReader("hello"), 5, store.PutOptions{}); err == nil {
 		t.Fatal("got no error for a throttled upload no one else stored")
 	}
 
@@ -285,7 +285,7 @@ func TestPutChecksThrottledUploads(t *testing.T) {
 		}
 	}
 
-	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); err != nil {
+	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5, store.PutOptions{}); err != nil {
 		t.Fatalf("got %v, want the object another client stored to count", err)
 	}
 }
@@ -303,7 +303,7 @@ func TestPutSharesConcurrentUploads(t *testing.T) {
 	var group errgroup.Group
 	for range 10 {
 		group.Go(func() error {
-			return s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+			return s.Put(context.Background(), "key", strings.NewReader("hello"), 5, store.PutOptions{})
 		})
 	}
 
@@ -330,7 +330,7 @@ func TestPutStopsWaitingWhenCanceled(t *testing.T) {
 
 	uploaded := make(chan error, 1)
 	go func() {
-		uploaded <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+		uploaded <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5, store.PutOptions{})
 	}()
 
 	<-uploading
@@ -338,7 +338,7 @@ func TestPutStopsWaitingWhenCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5); !errors.Is(err, context.Canceled) {
+	if err := s.Put(ctx, "key", strings.NewReader("hello"), 5, store.PutOptions{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want context.Canceled", err)
 	}
 
@@ -367,14 +367,14 @@ func TestPutRetriesFailedUploads(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	canceled := make(chan error, 1)
 	go func() {
-		canceled <- s.Put(ctx, "key", strings.NewReader("first"), 5)
+		canceled <- s.Put(ctx, "key", strings.NewReader("first"), 5, store.PutOptions{})
 	}()
 
 	<-uploading
 
 	waited := make(chan error, 1)
 	go func() {
-		waited <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5)
+		waited <- s.Put(context.Background(), "key", strings.NewReader("hello"), 5, store.PutOptions{})
 	}()
 
 	time.Sleep(10 * time.Millisecond)
@@ -409,7 +409,7 @@ func TestPutUploadsLargeStreamsInParts(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- s.Put(context.Background(), "key", reader, -1)
+		done <- s.Put(context.Background(), "key", reader, -1, store.PutOptions{})
 	}()
 
 	wait := func(event <-chan error, failure string) {

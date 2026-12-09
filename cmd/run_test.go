@@ -246,9 +246,9 @@ func (s *lateStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
 	return nil, 0, store.ErrNotFound
 }
 
-func (s *lateStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
+func (s *lateStore) Put(ctx context.Context, key string, body io.Reader, size int64, options store.PutOptions) error {
 	s.puts++
-	return s.Store.Put(ctx, key, body, size, options...)
+	return s.Store.Put(ctx, key, body, size, options)
 }
 
 // TestRunCachedKeepsOutputSavedWhileRunning checks that an output another machine saved while the
@@ -473,7 +473,7 @@ func putTestOutput(t *testing.T, memoryStore *memory.Store, key string, entries 
 func putTestBytes(t *testing.T, memoryStore *memory.Store, key string, output []byte) {
 	t.Helper()
 
-	err := memoryStore.Put(context.Background(), "http/run/"+key, bytes.NewReader(output), int64(len(output)))
+	err := memoryStore.Put(context.Background(), "http/run/"+key, bytes.NewReader(output), int64(len(output)), store.PutOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,9 +555,9 @@ type optionsStore struct {
 	options store.PutOptions
 }
 
-func (s *optionsStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
-	s.options = store.NewPutOptions(options)
-	return s.Store.Put(ctx, key, body, size, options...)
+func (s *optionsStore) Put(ctx context.Context, key string, body io.Reader, size int64, options store.PutOptions) error {
+	s.options = options
+	return s.Store.Put(ctx, key, body, size, options)
 }
 
 // TestSaveArtifactIsNoStore checks that a saved output is stored as `Cache-Control: no-store`, so
@@ -737,9 +737,9 @@ type cutStore struct {
 	puts int
 }
 
-func (s *cutStore) Put(ctx context.Context, key string, body io.Reader, size int64, options ...store.PutOption) error {
+func (s *cutStore) Put(ctx context.Context, key string, body io.Reader, size int64, options store.PutOptions) error {
 	s.puts++
-	return s.Store.Put(ctx, key, body, size, options...)
+	return s.Store.Put(ctx, key, body, size, options)
 }
 
 func (s *cutStore) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {

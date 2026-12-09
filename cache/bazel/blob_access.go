@@ -95,7 +95,7 @@ func (b *blobAccess[T]) Put(ctx context.Context, digest digest.Digest, value T) 
 		return err
 	}
 
-	if err := b.store.Put(ctx, key, bytes.NewReader(data), int64(len(data))); err != nil {
+	if err := b.store.Put(ctx, key, bytes.NewReader(data), int64(len(data)), store.PutOptions{}); err != nil {
 		return status.Error(codes.Unavailable, err.Error())
 	}
 
