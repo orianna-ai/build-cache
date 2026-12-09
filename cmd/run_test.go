@@ -149,6 +149,64 @@ func TestRunCachedRestorePrefix(t *testing.T) {
 	}
 }
 
+// TestRestoreAndSaveCached checks that saving stores outputs under a key and leaves an entry already
+// there alone, and that restoring returns the key it restored, falling back to a restore prefix,
+// or "" on a miss.
+func TestRestoreAndSaveCached(t *testing.T) {
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: slog.New(slog.DiscardHandler),
+		Store:  memory.NewStore(memory.Config{}),
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	output := filepath.Join(t.TempDir(), "out")
+
+	for _, data := range []string{"first", "second"} {
+		if err := os.WriteFile(output, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		saveCached(ctx, address, "snapshot-1", []string{output}, io.Discard)
+	}
+
+	if restored := restoreCached(ctx, address, "missing", nil, []string{output}, io.Discard); restored != "" {
+		t.Fatalf("got %q restored, want a miss", restored)
+	}
+
+	if data, _ := os.ReadFile(output); string(data) != "second" {
+		t.Fatalf("got output %q, want a miss to leave it alone", data)
+	}
+
+	tests := []struct {
+		name     string
+		key      string
+		prefixes []string
+		want     string
+	}{
+		{name: "exact", key: "snapshot-1", want: "snapshot-1"},
+		{name: "cleaned", key: "snapshot-1/", want: "snapshot-1"},
+		{name: "fallback", key: "snapshot-2", prefixes: []string{"none-", "snapshot-"}, want: "snapshot-1"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.Remove(output); err != nil {
+				t.Fatal(err)
+			}
+
+			if restored := restoreCached(ctx, address, test.key, test.prefixes, []string{output}, io.Discard); restored != test.want {
+				t.Fatalf("got %q restored, want %q", restored, test.want)
+			}
+
+			if data, _ := os.ReadFile(output); string(data) != "first" {
+				t.Fatalf("got output %q, want the first save kept", data)
+			}
+		})
+	}
+}
+
 // TestSaveOutput checks that a directory, with a nested executable and a symlink, and a single
 // file are stored as zstd-compressed tar archives of entries under the saved path, with their
 // modes and modification times to the nanosecond.
@@ -232,7 +290,7 @@ func TestSaveOutput(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.key, func(t *testing.T) {
-			body, _, err := store.Get(ctx, "http/run/"+test.key)
+			body, _, err := store.Get(ctx, "http/artifacts/"+test.key)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -317,7 +375,7 @@ func (s *lateStore) Put(ctx context.Context, key string, body io.Reader, size in
 // command ran is kept, without sending another.
 func TestRunCachedKeepsOutputSavedWhileRunning(t *testing.T) {
 	late := &lateStore{Store: memory.NewStore(memory.Config{
-		Entries: map[string][]byte{"http/run/key": []byte("saved")},
+		Entries: map[string][]byte{"http/artifacts/key": []byte("saved")},
 	})}
 
 	server := httptest.NewServer(&httpcache.Cache{Logger: slog.New(slog.DiscardHandler), Store: late})
@@ -341,7 +399,7 @@ func TestRunCachedRunsOverCorruptOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
 		Store: memory.NewStore(memory.Config{
-			Entries: map[string][]byte{"http/run/key": []byte("corrupt")},
+			Entries: map[string][]byte{"http/artifacts/key": []byte("corrupt")},
 		}),
 	})
 	defer server.Close()
@@ -527,7 +585,7 @@ func putTestOutput(t *testing.T, memoryStore *memory.Store, key string, entries 
 func putTestBytes(t *testing.T, memoryStore *memory.Store, key string, output []byte) {
 	t.Helper()
 
-	err := memoryStore.Put(context.Background(), "http/run/"+key, bytes.NewReader(output), int64(len(output)))
+	err := memoryStore.Put(context.Background(), "http/artifacts/"+key, bytes.NewReader(output), int64(len(output)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -765,7 +823,7 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 		t.Fatal("got no error from a command that fails")
 	}
 
-	if _, err := saved.Stat(ctx, "http/run/key"); err != nil {
+	if _, err := saved.Stat(ctx, "http/artifacts/key"); err != nil {
 		t.Fatalf("got %v, want the output kept", err)
 	}
 
@@ -773,7 +831,7 @@ func TestRunCachedKeepsOutputItCantDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := saved.Stat(ctx, "http/run/key"); err != nil || cutSaved.puts != 0 {
+	if _, err := saved.Stat(ctx, "http/artifacts/key"); err != nil || cutSaved.puts != 0 {
 		t.Fatalf("got %v and %d puts, want the output kept", err, cutSaved.puts)
 	}
 }
