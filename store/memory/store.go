@@ -29,9 +29,10 @@ type entry struct {
 // NewStore constructs a store with the entries in `config`, which it records as stored now.
 func NewStore(config Config) *Store {
 	entries := map[string]entry{}
+	now := time.Now()
 
 	for key, data := range config.Entries {
-		entries[key] = entry{data: bytes.Clone(data), modified: time.Now()}
+		entries[key] = entry{data: bytes.Clone(data), modified: now}
 	}
 
 	return &Store{entries: entries}
