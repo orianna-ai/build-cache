@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -57,43 +58,51 @@ func TestPutKeepsExistingEntries(t *testing.T) {
 	}
 
 	for key, want := range map[string]string{"key": "saved", "other": "new"} {
-		if got := s.entries[key]; string(got) != want {
+		if got := s.entries[key].data; string(got) != want {
 			t.Fatalf("got %q at %q, want %q", got, key, want)
 		}
 	}
 }
 
-// TestList checks that List yields only the keys under its prefix, in order, and stops when the
-// caller does.
+// TestList checks that List yields only the entries under its prefix, in order and with when each
+// was stored, and stops when the caller does.
 func TestList(t *testing.T) {
 	ctx := context.Background()
 	s := NewStore(Config{Entries: map[string][]byte{
 		"run/b":   nil,
-		"run/a":   nil,
 		"runner":  nil,
 		"http/ab": nil,
 	}})
 
+	before := time.Now()
+	if err := s.Put(ctx, "run/a", strings.NewReader(""), 0); err != nil {
+		t.Fatal(err)
+	}
+
 	var keys []string
-	for key, err := range s.List(ctx, "run/") {
+	for entry, err := range s.List(ctx, "run/") {
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		keys = append(keys, key)
+		if entry.Key == "run/a" && entry.Modified.Before(before) {
+			t.Fatalf("got run/a modified at %v, before it was put at %v", entry.Modified, before)
+		}
+
+		keys = append(keys, entry.Key)
 	}
 
 	if !slices.Equal(keys, []string{"run/a", "run/b"}) {
 		t.Fatalf("got %q, want [run/a run/b]", keys)
 	}
 
-	for key, err := range s.List(ctx, "") {
+	for entry, err := range s.List(ctx, "") {
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if key != "http/ab" {
-			t.Fatalf("got %q first, want http/ab", key)
+		if entry.Key != "http/ab" {
+			t.Fatalf("got %q first, want http/ab", entry.Key)
 		}
 
 		break

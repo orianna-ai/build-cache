@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"time"
 )
 
 // ErrNotFound is returned when a key has no entry. It's a cache miss, not a failure, so callers
@@ -22,9 +23,9 @@ type Store interface {
 	// it. It returns `ErrNotFound` if there's no entry.
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
 
-	// List yields the keys that start with `prefix`, in byte order. If listing fails, it yields
-	// the error and stops.
-	List(ctx context.Context, prefix string) iter.Seq2[string, error]
+	// List yields the entries whose keys start with `prefix`, in byte order of their keys. If
+	// listing fails, it yields the error and stops.
+	List(ctx context.Context, prefix string) iter.Seq2[Entry, error]
 
 	// Put stores the `size` bytes read from `body` at `key`, unless there's already an entry there.
 	// To replace an entry, delete it first. A `size` of -1 means `body` is read to its end.
@@ -33,4 +34,13 @@ type Store interface {
 	// Stat returns the size in bytes of the entry at `key` without reading it. It returns
 	// `ErrNotFound` if there's no entry.
 	Stat(ctx context.Context, key string) (int64, error)
+}
+
+// Entry is an entry a store lists.
+type Entry struct {
+	// Key is the entry's key.
+	Key string
+
+	// Modified is when the entry was stored.
+	Modified time.Time
 }

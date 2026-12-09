@@ -193,6 +193,8 @@ func TestList(t *testing.T) {
 
 	fake.put(t, "owner/name-2/run/a", []byte("other"))
 
+	before := time.Now().Truncate(time.Second)
+
 	keys := []string{"http/a", "run/a", "run/b", "run/c", "runner"}
 	for _, key := range keys {
 		if err := s.Put(ctx, key, strings.NewReader(key), int64(len(key))); err != nil {
@@ -207,12 +209,16 @@ func TestList(t *testing.T) {
 		"none": nil,
 	} {
 		var got []string
-		for key, err := range s.List(ctx, prefix) {
+		for entry, err := range s.List(ctx, prefix) {
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			got = append(got, key)
+			if entry.Modified.Before(before) {
+				t.Fatalf("got %s modified at %v, before it was put at %v", entry.Key, entry.Modified, before)
+			}
+
+			got = append(got, entry.Key)
 		}
 
 		if !slices.Equal(got, want) {
