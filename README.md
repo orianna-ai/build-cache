@@ -73,6 +73,7 @@ restored=$(build-cache artifact restore \
 # build and save, unless the key itself was restored
 if [ "$restored" != "$key" ]; then
   build_my_app
+
   build-cache artifact save \
     --key "$key" \
     --output DerivedData \
