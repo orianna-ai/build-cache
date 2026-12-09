@@ -218,8 +218,8 @@ func (s *Store) exists(ctx context.Context, key string) bool {
 	return err == nil
 }
 
-// List yields the objects whose keys start with `prefix`, in byte order of their keys. It lists the
-// bucket through the S3 API, because the read endpoint can only read objects.
+// List yields the objects whose keys start with `prefix`, in key order. It lists through the S3
+// API, because the read endpoint can only read objects.
 func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, error] {
 	return func(yield func(store.Entry, error) bool) {
 		root := s.key("")

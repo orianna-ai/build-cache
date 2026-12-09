@@ -27,7 +27,7 @@ type entry struct {
 	modified time.Time
 }
 
-// NewStore constructs a store with the entries in `config`, stored now.
+// NewStore constructs a store with the entries in `config`, which it records as stored now.
 func NewStore(config Config) *Store {
 	entries := map[string]entry{}
 
@@ -61,7 +61,7 @@ func (m *Store) Get(ctx context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(bytes.NewReader(entry.data)), int64(len(entry.data)), nil
 }
 
-// List yields the entries whose keys start with `prefix`, in byte order of their keys.
+// List yields the entries whose keys start with `prefix`, in key order.
 func (m *Store) List(ctx context.Context, prefix string) iter.Seq2[store.Entry, error] {
 	return func(yield func(store.Entry, error) bool) {
 		m.mutex.RLock()

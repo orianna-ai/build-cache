@@ -64,8 +64,8 @@ func TestPutKeepsExistingEntries(t *testing.T) {
 	}
 }
 
-// TestList checks that List yields only the entries under its prefix, in order and with when each
-// was stored, and stops when the caller does.
+// TestList checks that List yields only the entries under its prefix, in key order and with when
+// each was put, and stops when the caller does.
 func TestList(t *testing.T) {
 	ctx := context.Background()
 	s := NewStore(Config{Entries: map[string][]byte{
