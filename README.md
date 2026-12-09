@@ -61,14 +61,37 @@ build-cache ready --wait
 Cache a command's output under a key, or restore it if it's already cached:
 
 ```sh
-build-cache run --key "$key" --output build/MyApp.app -- build_my_app
-```
+# single output
+build-cache run \
+  --key "$key" \
+  --output build/MyApp.app \
+  -- build_my_app
 
-A key can hold several outputs. Outputs are saved in one tar archive, each under its path, so they
-are restored to the paths they were saved from:
+# multiple outputs
+build-cache run \
+  --key "$key" \
+  --output DerivedData \
+  --output node_modules \
+  -- build_my_app
 
-```sh
-build-cache run --key "$key" --output DerivedData --output node_modules -- build_my_app
+# fallback keys
+build-cache run \
+  --key "deps-$(git rev-parse HEAD)" \
+  --restore-prefix deps- \
+  --output DerivedData \
+  -- build_my_app
+
+# restore only
+build-cache run \
+  --key "$key" \
+  --output DerivedData \
+  -- false
+
+# save only
+build-cache run \
+  --key "$key" \
+  --output DerivedData \
+  -- true
 ```
 
 Export metrics with OpenTelemetry's standard environment variables:
