@@ -87,7 +87,11 @@ func TestList(t *testing.T) {
 		t.Fatalf("got %q, want [run/a run/b]", keys)
 	}
 
-	for key := range s.List(ctx, "") {
+	for key, err := range s.List(ctx, "") {
+		if err != nil {
+			t.Fatal(err)
+		}
+
 		if key != "http/ab" {
 			t.Fatalf("got %q first, want http/ab", key)
 		}
