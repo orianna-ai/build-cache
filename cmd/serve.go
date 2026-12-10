@@ -17,6 +17,8 @@ import (
 
 var serverConfig = cache.Config{
 	BazelAddress: bazelAddress,
+	GoDir:        goDir,
+	GoSocket:     goSocket,
 	HTTPAddress:  httpAddress,
 	LLVMSocket:   llvmSocket,
 	LLVMTempDir:  llvmTempDir,
@@ -27,7 +29,7 @@ var meterProvider *sdkmetric.MeterProvider
 var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Serve a store to build tools",
-	Long:  "Serve a store to build tools, each in the protocol it speaks: an http cache on 127.0.0.1:12321, a bazel cache on 127.0.0.1:12322, and an llvm cache on ~/.build-cache/llvm.sock. Choose a store with a subcommand, and configure it with that subcommand's flags. Metrics are exported as configured by the standard OTEL_* environment variables, such as OTEL_METRICS_EXPORTER=otlp, and aren't exported by default.",
+	Long:  "Serve a store to build tools, each in the protocol it speaks: an http cache on 127.0.0.1:12321, a bazel cache on 127.0.0.1:12322, a go cache on ~/.build-cache/go.sock, and an llvm cache on ~/.build-cache/llvm.sock. Choose a store with a subcommand, and configure it with that subcommand's flags. Metrics are exported as configured by the standard OTEL_* environment variables, such as OTEL_METRICS_EXPORTER=otlp, and aren't exported by default.",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		if os.Getenv("OTEL_METRICS_EXPORTER") == "" {
 			return nil

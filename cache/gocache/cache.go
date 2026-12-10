@@ -1,0 +1,408 @@
+// Package gocache serves a store to the go command as its GOCACHEPROG.
+package gocache
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/orianna-ai/build-cache/store"
+)
+
+// Cache is a Go build cache, for the go command's GOCACHEPROG. The go command runs the program
+// GOCACHEPROG names and speaks a protocol of JSON lines to it over its stdin and stdout, so the
+// program that GOCACHEPROG names connects them to the socket the cache serves on, for example
+// `socat - UNIX-CONNECT:<socket>`. The go command asks for the output of each build and test
+// action by its action ID, and reads an output from the file the cache names, so outputs are kept
+// in `Dir` as well as the store. An action the go command builds is written to `Dir` before it's
+// answered, and uploaded to the store after.
+type Cache struct {
+	// Logger logs requests that fail for any reason other than a miss.
+	Logger *slog.Logger
+
+	// Store is where the cache keeps its actions and outputs, under `go/action/` and `go/output/`.
+	Store store.Store
+
+	// Dir is where the cache keeps the actions and outputs the go command has read or written, so
+	// that it can read them back without the store. It's created if it doesn't exist.
+	Dir string
+
+	uploads sync.WaitGroup
+}
+
+// request is a request from the go command.
+type request struct {
+	ID       int64
+	Command  string
+	ActionID []byte
+	OutputID []byte
+	BodySize int64
+
+	// ObjectID is what Go 1.24 called `OutputID`, and still sends.
+	ObjectID []byte
+}
+
+// response is an answer to the go command.
+type response struct {
+	ID            int64
+	Err           string     `json:",omitempty"`
+	KnownCommands []string   `json:",omitempty"`
+	Miss          bool       `json:",omitempty"`
+	OutputID      []byte     `json:",omitempty"`
+	Size          int64      `json:",omitempty"`
+	Time          *time.Time `json:",omitempty"`
+	DiskPath      string     `json:",omitempty"`
+}
+
+// action is what's stored for an action: the output it produced, and when.
+type action struct {
+	OutputID string    `json:"output_id"`
+	Size     int64     `json:"size"`
+	Time     time.Time `json:"time"`
+}
+
+// Serve answers the go commands that connect to `listener` until `ctx` is done, then waits up to
+// 10 seconds for uploads to the store to finish.
+func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
+	for _, dir := range []string{c.actionDir(), c.outputDir()} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+
+	var conns sync.WaitGroup
+
+	go func() {
+		<-ctx.Done()
+		listener.Close()
+	}()
+
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() == nil {
+				return err
+			}
+
+			break
+		}
+
+		conns.Add(1)
+
+		go func() {
+			defer conns.Done()
+
+			stop := context.AfterFunc(ctx, func() { conn.Close() })
+			defer stop()
+
+			c.serveConn(ctx, conn)
+		}()
+	}
+
+	conns.Wait()
+
+	done := make(chan struct{})
+	go func() {
+		c.uploads.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		c.Logger.Warn("gave up waiting for go cache uploads")
+	}
+
+	return nil
+}
+
+// serveConn answers one go command until it closes the cache or disconnects. Requests are answered
+// concurrently, in whatever order they finish, which the protocol allows.
+func (c *Cache) serveConn(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+
+	writer := bufio.NewWriter(conn)
+	encoder := json.NewEncoder(writer)
+
+	var writing sync.Mutex
+
+	respond := func(r response) {
+		writing.Lock()
+		defer writing.Unlock()
+
+		if err := encoder.Encode(r); err == nil {
+			writer.Flush()
+		}
+	}
+
+	respond(response{KnownCommands: []string{"get", "put", "close"}})
+
+	decoder := json.NewDecoder(bufio.NewReader(conn))
+
+	var requests sync.WaitGroup
+	defer requests.Wait()
+
+	for {
+		var r request
+		if err := decoder.Decode(&r); err != nil {
+			if !errors.Is(err, io.EOF) && ctx.Err() == nil {
+				c.Logger.Warn("failed to read go cache request", slog.Any("error", err))
+			}
+
+			return
+		}
+
+		switch r.Command {
+		case "get":
+			requests.Go(func() { respond(c.get(ctx, r)) })
+
+		case "put":
+			var body []byte
+			if r.BodySize > 0 {
+				if err := decoder.Decode(&body); err != nil {
+					c.Logger.Warn("failed to read go cache output", slog.Any("error", err))
+					return
+				}
+			}
+
+			requests.Go(func() { respond(c.put(r, body)) })
+
+		case "close":
+			requests.Wait()
+			respond(response{ID: r.ID})
+
+			return
+
+		default:
+			respond(response{ID: r.ID, Err: fmt.Sprintf("unknown command %q", r.Command)})
+		}
+	}
+}
+
+// get answers a request for an action's output: from `Dir` if it's there, and otherwise from the
+// store, keeping a copy in `Dir`. A store that fails is answered as a miss, so the go command
+// builds the action itself.
+func (c *Cache) get(ctx context.Context, r request) response {
+	actionID := hex.EncodeToString(r.ActionID)
+
+	a, err := c.readLocalAction(actionID)
+	if err != nil {
+		a, err = c.fetch(ctx, actionID)
+	}
+
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			c.Logger.Warn("failed to get go cache action", slog.String("action", actionID), slog.Any("error", err))
+		}
+
+		return response{ID: r.ID, Miss: true}
+	}
+
+	outputID, err := hex.DecodeString(a.OutputID)
+	if err != nil {
+		return response{ID: r.ID, Miss: true}
+	}
+
+	return response{
+		ID:       r.ID,
+		OutputID: outputID,
+		Size:     a.Size,
+		Time:     &a.Time,
+		DiskPath: c.outputPath(a.OutputID),
+	}
+}
+
+// put writes an action's output to `Dir` and answers with where it is, then uploads it to the
+// store in the background, the output before the action that names it.
+func (c *Cache) put(r request, body []byte) response {
+	outputIDBytes := r.OutputID
+	if len(outputIDBytes) == 0 {
+		outputIDBytes = r.ObjectID
+	}
+
+	if len(r.ActionID) == 0 || len(outputIDBytes) == 0 {
+		return response{ID: r.ID, Err: "put needs an action ID and an output ID"}
+	}
+
+	if int64(len(body)) != r.BodySize {
+		return response{ID: r.ID, Err: fmt.Sprintf("got %d bytes of output, want %d", len(body), r.BodySize)}
+	}
+
+	actionID := hex.EncodeToString(r.ActionID)
+	outputID := hex.EncodeToString(outputIDBytes)
+	a := action{OutputID: outputID, Size: r.BodySize, Time: time.Now().UTC()}
+
+	if err := c.writeLocalOutput(outputID, body); err != nil {
+		return response{ID: r.ID, Err: err.Error()}
+	}
+
+	if err := c.writeLocalAction(actionID, a); err != nil {
+		return response{ID: r.ID, Err: err.Error()}
+	}
+
+	c.uploads.Go(func() {
+		if err := c.upload(actionID, a, body); err != nil {
+			c.Logger.Warn("failed to put go cache action", slog.String("action", actionID), slog.Any("error", err))
+		}
+	})
+
+	return response{ID: r.ID, DiskPath: c.outputPath(outputID)}
+}
+
+// fetch reads an action and its output from the store into `Dir`.
+func (c *Cache) fetch(ctx context.Context, actionID string) (action, error) {
+	body, _, err := c.Store.Get(ctx, "go/action/"+actionID)
+	if err != nil {
+		return action{}, err
+	}
+
+	var a action
+	err = json.NewDecoder(body).Decode(&a)
+	body.Close()
+
+	if err != nil {
+		return action{}, err
+	}
+
+	if _, err := hex.DecodeString(a.OutputID); err != nil || a.OutputID == "" {
+		return action{}, fmt.Errorf("bad output ID %q", a.OutputID)
+	}
+
+	if !c.hasLocalOutput(a.OutputID, a.Size) {
+		if err := c.fetchOutput(ctx, a.OutputID, a.Size); err != nil {
+			return action{}, err
+		}
+	}
+
+	return a, c.writeLocalAction(actionID, a)
+}
+
+// fetchOutput reads an output from the store into `Dir`.
+func (c *Cache) fetchOutput(ctx context.Context, outputID string, size int64) error {
+	if size == 0 {
+		return c.writeLocalOutput(outputID, nil)
+	}
+
+	body, _, err := c.Store.Get(ctx, "go/output/"+outputID)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+
+	return writeFile(c.outputPath(outputID), func(file *os.File) error {
+		n, err := io.Copy(file, body)
+		if err == nil && n != size {
+			err = fmt.Errorf("got %d bytes of output %s, want %d", n, outputID, size)
+		}
+
+		return err
+	})
+}
+
+// upload writes an action and its output to the store.
+func (c *Cache) upload(actionID string, a action, body []byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	if a.Size > 0 {
+		if err := c.Store.Put(ctx, "go/output/"+a.OutputID, bytes.NewReader(body), a.Size); err != nil {
+			return err
+		}
+	}
+
+	value, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+
+	return c.Store.Put(ctx, "go/action/"+actionID, bytes.NewReader(value), int64(len(value)))
+}
+
+func (c *Cache) readLocalAction(actionID string) (action, error) {
+	contents, err := os.ReadFile(filepath.Join(c.actionDir(), actionID))
+	if err != nil {
+		return action{}, err
+	}
+
+	var a action
+	if err := json.Unmarshal(contents, &a); err != nil {
+		return action{}, err
+	}
+
+	if !c.hasLocalOutput(a.OutputID, a.Size) {
+		return action{}, store.ErrNotFound
+	}
+
+	return a, nil
+}
+
+func (c *Cache) writeLocalAction(actionID string, a action) error {
+	value, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+
+	return writeFile(filepath.Join(c.actionDir(), actionID), func(file *os.File) error {
+		_, err := file.Write(value)
+		return err
+	})
+}
+
+func (c *Cache) hasLocalOutput(outputID string, size int64) bool {
+	info, err := os.Stat(c.outputPath(outputID))
+	return err == nil && info.Size() == size
+}
+
+// writeLocalOutput writes an output to `Dir`, unless it's already there: the go command may be
+// reading it.
+func (c *Cache) writeLocalOutput(outputID string, body []byte) error {
+	if c.hasLocalOutput(outputID, int64(len(body))) {
+		return nil
+	}
+
+	return writeFile(c.outputPath(outputID), func(file *os.File) error {
+		_, err := file.Write(body)
+		return err
+	})
+}
+
+func (c *Cache) actionDir() string { return filepath.Join(c.Dir, "action") }
+
+func (c *Cache) outputDir() string { return filepath.Join(c.Dir, "output") }
+
+func (c *Cache) outputPath(outputID string) string { return filepath.Join(c.outputDir(), outputID) }
+
+// writeFile writes a file with `write` and renames it into place, so that it's never seen half
+// written.
+func writeFile(path string, write func(*os.File) error) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+
+	err = write(file)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+
+	if err == nil {
+		err = os.Rename(file.Name(), path)
+	}
+
+	if err != nil {
+		os.Remove(file.Name())
+	}
+
+	return err
+}

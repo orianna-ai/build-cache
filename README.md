@@ -1,7 +1,7 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro, Nx and Turborepo, backed
-by any S3-compatible store.
+A remote build cache for Xcode, Bazel, Go, ccache, sccache, Gradle, Metro, Nx and Turborepo,
+backed by any S3-compatible store.
 
 ## Getting started
 
@@ -21,6 +21,7 @@ Point your build tools at the cache:
 eval "$(build-cache setup all)"
 eval "$(build-cache setup bazel)"
 eval "$(build-cache setup ccache)"
+eval "$(build-cache setup go)"
 eval "$(build-cache setup gradle)"
 eval "$(build-cache setup metro)"
 eval "$(build-cache setup nx)"
@@ -32,6 +33,9 @@ eval "$(build-cache setup xcode)"
 With Bazel 8.7 or later, `setup bazel` also shares the files Bazel downloads for external
 repositories, which it otherwise keeps in its repository cache. An older Bazel warns about a line
 of the bazelrc it doesn't know and keeps the HTTP cache.
+
+`setup go` needs socat and Go 1.24 or later: the go command only reaches a cache through a program
+it runs, so `GOCACHEPROG` is socat connected to the go cache's socket.
 
 Serve the build cache while you build:
 

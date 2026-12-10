@@ -6,6 +6,15 @@ type Config struct {
 	// remote downloader over gRPC. If it's empty, the Bazel cache isn't served.
 	BazelAddress string
 
+	// GoSocket is the path of the Unix socket to serve the Go cache on, for the go command's
+	// GOCACHEPROG. A socket left behind at the path by a previous run is replaced. If it's empty, the
+	// Go cache isn't served.
+	GoSocket string
+
+	// GoDir is where the Go cache keeps the outputs the go command reads and writes, which it reads
+	// from disk. It must be set if `GoSocket` is.
+	GoDir string
+
 	// HTTPAddress is the TCP address to serve the HTTP cache on, for ccache, Gradle and the other
 	// tools that speak HTTP. If it's empty, the HTTP cache isn't served.
 	HTTPAddress string
