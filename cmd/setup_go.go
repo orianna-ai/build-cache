@@ -28,7 +28,7 @@ func init() {
 
 // setupGo returns the shell code that points GOCACHEPROG at the Go cache through socat.
 func setupGo(goSocket string) (string, error) {
-	address, err := goQuote("UNIX-CONNECT:" + goSocket)
+	address, err := goQuote("UNIX-CONNECT:" + socatEscape(goSocket))
 	if err != nil {
 		return "", err
 	}
@@ -38,6 +38,22 @@ if command -v socat >/dev/null 2>&1; then
 	[ -n "${GOCACHEPROG:-}" ] || export GOCACHEPROG=%s
 fi
 `, shellescape.Quote("socat - "+address)), nil
+}
+
+// socatEscape escapes the characters socat would otherwise read as address syntax, such as the
+// comma that starts an option, with a backslash.
+func socatEscape(path string) string {
+	var escaped strings.Builder
+
+	for _, r := range path {
+		if strings.ContainsRune(`\,:!'"()[]{} `, r) {
+			escaped.WriteByte('\\')
+		}
+
+		escaped.WriteRune(r)
+	}
+
+	return escaped.String()
 }
 
 // goQuote quotes `arg` the way the go command splits GOCACHEPROG into arguments: in single quotes,

@@ -34,8 +34,12 @@ type Cache struct {
 	// created if it doesn't exist.
 	Dir string
 
-	uploads sync.WaitGroup
+	uploads   sync.WaitGroup
+	uploading chan struct{}
 }
+
+// maxUploads is how many outputs the cache uploads at once. The rest wait their turn on disk.
+const maxUploads = 16
 
 // request is a request from the go command. A put's output follows it, as a JSON string.
 type request struct {
@@ -77,6 +81,8 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 			return err
 		}
 	}
+
+	c.uploading = make(chan struct{}, maxUploads)
 
 	var conns sync.WaitGroup
 
@@ -248,7 +254,7 @@ func (c *Cache) put(r request, body []byte) response {
 	}
 
 	c.uploads.Go(func() {
-		if err := c.upload(actionID, a, body); err != nil {
+		if err := c.upload(actionID, a); err != nil {
 			c.Logger.Warn("failed to put go cache action", slog.String("action", actionID), slog.Any("error", err))
 		}
 	})
@@ -307,13 +313,25 @@ func (c *Cache) fetchOutput(ctx context.Context, outputID string, size int64) er
 }
 
 // upload writes an output and then the action that names it to the store, so that a stored action
-// never names an output the store doesn't have.
-func (c *Cache) upload(actionID string, a action, body []byte) error {
+// never names an output the store doesn't have. It reads the output from `Dir`, so outputs waiting
+// to be uploaded take no memory, and uploads at most `maxUploads` at once.
+func (c *Cache) upload(actionID string, a action) error {
+	c.uploading <- struct{}{}
+	defer func() { <-c.uploading }()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	if a.Size > 0 {
-		if err := c.Store.Put(ctx, "go/output/"+a.OutputID, bytes.NewReader(body), a.Size); err != nil {
+		file, err := os.Open(c.outputPath(a.OutputID))
+		if err != nil {
+			return err
+		}
+
+		err = c.Store.Put(ctx, "go/output/"+a.OutputID, file, a.Size)
+		file.Close()
+
+		if err != nil {
 			return err
 		}
 	}

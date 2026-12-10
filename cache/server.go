@@ -71,6 +71,13 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 			return nil, errors.New("the go cache needs a directory")
 		}
 
+		// The go command reads outputs at the paths the cache answers with, from its own directory.
+		dir, err := filepath.Abs(config.GoDir)
+		if err != nil {
+			server.close()
+			return nil, err
+		}
+
 		listener, err := listenUnix(config.GoSocket)
 		if err != nil {
 			server.close()
@@ -79,7 +86,7 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 
 		server.goListener = listener
 		server.goCache = &golang.Cache{
-			Dir:    config.GoDir,
+			Dir:    dir,
 			Logger: logger,
 			Store:  store,
 		}
