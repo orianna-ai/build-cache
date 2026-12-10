@@ -15,6 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"github.com/orianna-ai/build-cache/store"
 	"github.com/orianna-ai/build-cache/store/memory"
 )
@@ -48,6 +52,13 @@ func TestMain(m *testing.M) {
 func serve(t *testing.T, s store.Store, dir string) string {
 	t.Helper()
 
+	return serveMetered(t, s, dir, nil)
+}
+
+// serveMetered is serve with the cache's metrics recorded by `provider`.
+func serveMetered(t *testing.T, s store.Store, dir string, provider metric.MeterProvider) string {
+	t.Helper()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	socket := filepath.Join(t.TempDir(), "go.sock")
 
@@ -56,7 +67,7 @@ func serve(t *testing.T, s store.Store, dir string) string {
 		t.Fatal(err)
 	}
 
-	cache := &Cache{Dir: dir, Logger: slog.New(slog.DiscardHandler), Store: s}
+	cache := &Cache{Dir: dir, Logger: slog.New(slog.DiscardHandler), MeterProvider: provider, Store: s}
 
 	done := make(chan error)
 	go func() {
@@ -196,6 +207,89 @@ func TestProtocol(t *testing.T) {
 			t.Fatalf("got %q, %v for request %d", contents, err, r.ID)
 		}
 	}
+}
+
+// TestMetrics checks that requests are counted by command and result, and uploads by result.
+func TestMetrics(t *testing.T) {
+	s := memory.NewStore(memory.Config{})
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+
+	c := connect(t, serveMetered(t, s, t.TempDir(), provider))
+
+	c.send(request{ID: 1, Command: "get", ActionID: id("a")})
+	c.read()
+
+	c.send(request{ID: 2, Command: "put", ActionID: id("a"), OutputID: id("out"), BodySize: 5}, []byte("hello"))
+	c.read()
+
+	c.send(request{ID: 3, Command: "get", ActionID: id("a")})
+	c.read()
+
+	c.send(request{ID: 4, Command: "put", ActionID: id("b"), OutputID: id("b"), BodySize: 9}, []byte("short"))
+	c.read()
+
+	waitFor(t, s, "go/action/")
+
+	fresh := connect(t, serveMetered(t, s, t.TempDir(), provider))
+	fresh.send(request{ID: 1, Command: "get", ActionID: id("a")})
+	fresh.read()
+
+	want := map[string]int64{
+		"build_cache.golang.requests command=get result=miss":      1,
+		"build_cache.golang.requests command=put result=stored":    1,
+		"build_cache.golang.requests command=get result=hit_local": 1,
+		"build_cache.golang.requests command=put result=error":     1,
+		"build_cache.golang.requests command=get result=hit_store": 1,
+		"build_cache.golang.uploads result=uploaded":               1,
+	}
+
+	var got map[string]int64
+
+	eventually(t, func() bool {
+		got = counts(t, reader)
+
+		return len(got) == len(want)
+	})
+
+	for key, count := range want {
+		if got[key] != count {
+			t.Errorf("got %d %s, want %d", got[key], key, count)
+		}
+	}
+}
+
+// counts reads the counters `reader` has recorded, keyed by name and attributes.
+func counts(t *testing.T, reader sdkmetric.Reader) map[string]int64 {
+	t.Helper()
+
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &data); err != nil {
+		t.Fatal(err)
+	}
+
+	counts := map[string]int64{}
+
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if !ok {
+				continue
+			}
+
+			for _, point := range sum.DataPoints {
+				key := m.Name
+
+				for _, kv := range point.Attributes.ToSlice() {
+					key += " " + string(kv.Key) + "=" + kv.Value.Emit()
+				}
+
+				counts[key] += point.Value
+			}
+		}
+	}
+
+	return counts
 }
 
 // waitFor waits up to 10 seconds for the store to have an entry under `prefix`.

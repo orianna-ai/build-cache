@@ -16,6 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/orianna-ai/build-cache/store"
 )
 
@@ -33,8 +37,13 @@ type Cache struct {
 	// created if it doesn't exist.
 	Dir string
 
+	// MeterProvider records the cache's metrics. If it's nil, the global one does.
+	MeterProvider metric.MeterProvider
+
 	uploads   sync.WaitGroup
 	uploading chan struct{}
+	requests  metric.Int64Counter
+	uploaded  metric.Int64Counter
 }
 
 // maxUploads is how many outputs the cache uploads at once. The rest wait their turn on disk.
@@ -82,6 +91,10 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	c.uploading = make(chan struct{}, maxUploads)
+
+	if err := c.meter(); err != nil {
+		return err
+	}
 
 	var conns sync.WaitGroup
 
@@ -197,8 +210,11 @@ func (c *Cache) serveConn(ctx context.Context, conn net.Conn) {
 func (c *Cache) get(ctx context.Context, r request) response {
 	actionID := hex.EncodeToString(r.ActionID)
 
+	result := "hit_local"
+
 	a, err := c.readLocalAction(actionID)
 	if err != nil {
+		result = "hit_store"
 		a, err = c.fetch(ctx, actionID)
 	}
 
@@ -207,13 +223,19 @@ func (c *Cache) get(ctx context.Context, r request) response {
 			c.Logger.Warn("failed to get go cache action", slog.String("action", actionID), slog.Any("error", err))
 		}
 
+		c.record(ctx, "get", "miss")
+
 		return response{ID: r.ID, Miss: true}
 	}
 
 	outputID, err := hex.DecodeString(a.OutputID)
 	if err != nil {
+		c.record(ctx, "get", "miss")
+
 		return response{ID: r.ID, Miss: true}
 	}
+
+	c.record(ctx, "get", result)
 
 	return response{
 		ID:       r.ID,
@@ -226,7 +248,15 @@ func (c *Cache) get(ctx context.Context, r request) response {
 
 // put writes an action and its output to `Dir` and answers with the output's path, then uploads
 // both to the store in the background.
-func (c *Cache) put(r request, body []byte) response {
+func (c *Cache) put(r request, body []byte) (resp response) {
+	defer func() {
+		if resp.Err != "" {
+			c.record(context.Background(), "put", "error")
+		} else {
+			c.record(context.Background(), "put", "stored")
+		}
+	}()
+
 	outputIDBytes := r.OutputID
 	if len(outputIDBytes) == 0 {
 		outputIDBytes = r.ObjectID
@@ -253,12 +283,51 @@ func (c *Cache) put(r request, body []byte) response {
 	}
 
 	c.uploads.Go(func() {
+		result := "uploaded"
+
 		if err := c.upload(actionID, a); err != nil {
+			result = "error"
 			c.Logger.Warn("failed to put go cache action", slog.String("action", actionID), slog.Any("error", err))
 		}
+
+		c.uploaded.Add(context.Background(), 1, metric.WithAttributes(attribute.String("result", result)))
 	})
 
 	return response{ID: r.ID, DiskPath: c.outputPath(outputID)}
+}
+
+// meter creates the cache's metrics.
+func (c *Cache) meter() error {
+	provider := c.MeterProvider
+	if provider == nil {
+		provider = otel.GetMeterProvider()
+	}
+
+	meter := provider.Meter("github.com/orianna-ai/build-cache/cache/golang")
+
+	var err error
+
+	c.requests, err = meter.Int64Counter(
+		"build_cache.golang.requests",
+		metric.WithDescription("Requests from the go command, by command and result: a get is a hit_local, hit_store or miss, and a put is stored or an error."),
+		metric.WithUnit("{request}"),
+	)
+	if err != nil {
+		return err
+	}
+
+	c.uploaded, err = meter.Int64Counter(
+		"build_cache.golang.uploads",
+		metric.WithDescription("Outputs uploaded to the store after a put, by result: uploaded or error."),
+		metric.WithUnit("{upload}"),
+	)
+
+	return err
+}
+
+// record counts a request with `command` and `result`.
+func (c *Cache) record(ctx context.Context, command string, result string) {
+	c.requests.Add(ctx, 1, metric.WithAttributes(attribute.String("command", command), attribute.String("result", result)))
 }
 
 // fetch reads an action and its output from the store into `Dir`.
