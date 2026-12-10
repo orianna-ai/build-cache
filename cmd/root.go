@@ -17,6 +17,20 @@ const (
 	httpAddress  = "127.0.0.1:12321"
 )
 
+var goSocket = func() string {
+	home, err := os.UserHomeDir()
+	cobra.CheckErr(err)
+
+	return filepath.Join(home, ".build-cache", "go.sock")
+}()
+
+var goDir = func() string {
+	home, err := os.UserHomeDir()
+	cobra.CheckErr(err)
+
+	return filepath.Join(home, ".build-cache", "go")
+}()
+
 var llvmSocket = func() string {
 	home, err := os.UserHomeDir()
 	cobra.CheckErr(err)
@@ -35,8 +49,8 @@ var version = "dev"
 
 var rootCmd = &cobra.Command{
 	Use:          "build-cache",
-	Short:        "A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro, Nx and Turborepo",
-	Long:         "A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro, Nx and Turborepo. Serve a store to build tools with serve, and point build tools at it with setup.",
+	Short:        "A remote build cache for Xcode, Bazel, Go, ccache, sccache, Gradle, Metro, Nx and Turborepo",
+	Long:         "A remote build cache for Xcode, Bazel, Go, ccache, sccache, Gradle, Metro, Nx and Turborepo. Serve a store to build tools with serve, and point build tools at it with setup.",
 	SilenceUsage: true,
 	Version:      version,
 }

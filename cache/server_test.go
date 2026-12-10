@@ -28,6 +28,8 @@ func TestServer(t *testing.T) {
 
 	config := Config{
 		BazelAddress: "127.0.0.1:0",
+		GoDir:        filepath.Join(t.TempDir(), "go"),
+		GoSocket:     filepath.Join(filepath.Dir(socket), "go.sock"),
 		HTTPAddress:  "127.0.0.1:0",
 		LLVMSocket:   socket,
 	}

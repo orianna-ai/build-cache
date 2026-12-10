@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/orianna-ai/build-cache/cache/bazel"
+	"github.com/orianna-ai/build-cache/cache/golang"
 	"github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/cache/llvm"
 	"github.com/orianna-ai/build-cache/store"
@@ -21,6 +22,8 @@ import (
 type Server struct {
 	bazelCache    *bazel.Cache
 	bazelListener net.Listener
+	goCache       *golang.Cache
+	goListener    net.Listener
 	httpCache     *http.Cache
 	httpListener  net.Listener
 	llvmCache     *llvm.Cache
@@ -28,9 +31,9 @@ type Server struct {
 	logger        *slog.Logger
 }
 
-// NewServer constructs a server for `store`, and listens on the Bazel address, HTTP address and
-// LLVM socket in `config` so that an address in use or a bad socket path fails before anything is
-// served.
+// NewServer constructs a server for `store`, and listens on the Bazel address, HTTP address, Go
+// socket and LLVM socket in `config` so that an address in use or a bad socket path fails before
+// anything is served.
 func NewServer(config Config, store store.Store) (*Server, error) {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	server := &Server{logger: logger}
@@ -62,18 +65,35 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 		}
 	}
 
+	if config.GoSocket != "" {
+		if config.GoDir == "" {
+			server.close()
+			return nil, errors.New("the go cache needs a directory")
+		}
+
+		// The go command reads outputs at the paths the cache answers with, so they must be absolute.
+		dir, err := filepath.Abs(config.GoDir)
+		if err != nil {
+			server.close()
+			return nil, err
+		}
+
+		listener, err := listenUnix(config.GoSocket)
+		if err != nil {
+			server.close()
+			return nil, err
+		}
+
+		server.goListener = listener
+		server.goCache = &golang.Cache{
+			Dir:    dir,
+			Logger: logger,
+			Store:  store,
+		}
+	}
+
 	if config.LLVMSocket != "" {
-		if err := os.MkdirAll(filepath.Dir(config.LLVMSocket), 0o700); err != nil {
-			server.close()
-			return nil, err
-		}
-
-		if err := os.Remove(config.LLVMSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
-			server.close()
-			return nil, err
-		}
-
-		listener, err := net.Listen("unix", config.LLVMSocket)
+		listener, err := listenUnix(config.LLVMSocket)
 		if err != nil {
 			server.close()
 			return nil, err
@@ -110,6 +130,14 @@ func (s *Server) Serve(ctx context.Context) error {
 		})
 	}
 
+	if s.goCache != nil {
+		s.logger.Info("serving go cache", slog.String("address", s.goListener.Addr().String()))
+
+		group.Go(func() error {
+			return s.goCache.Serve(ctx, s.goListener)
+		})
+	}
+
 	if s.llvmCache != nil {
 		s.logger.Info("serving llvm cache", slog.String("address", s.llvmListener.Addr().String()))
 
@@ -131,7 +159,24 @@ func (s *Server) close() {
 		s.httpListener.Close()
 	}
 
+	if s.goListener != nil {
+		s.goListener.Close()
+	}
+
 	if s.llvmListener != nil {
 		s.llvmListener.Close()
 	}
+}
+
+// listenUnix listens on a Unix socket at `path`, replacing a socket left behind by a previous run.
+func listenUnix(path string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+
+	return net.Listen("unix", path)
 }

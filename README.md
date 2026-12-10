@@ -1,7 +1,7 @@
 # build-cache
 
-A remote build cache for Xcode, Bazel, ccache, sccache, Gradle, Metro, Nx and Turborepo, backed
-by any S3-compatible store.
+A remote build cache for Xcode, Bazel, Go, ccache, sccache, Gradle, Metro, Nx and Turborepo,
+backed by any S3-compatible store.
 
 ## Getting started
 
@@ -21,6 +21,7 @@ Point your build tools at the cache:
 eval "$(build-cache setup all)"
 eval "$(build-cache setup bazel)"
 eval "$(build-cache setup ccache)"
+eval "$(build-cache setup go)"
 eval "$(build-cache setup gradle)"
 eval "$(build-cache setup metro)"
 eval "$(build-cache setup nx)"
