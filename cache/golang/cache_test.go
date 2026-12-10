@@ -281,7 +281,7 @@ func counts(t *testing.T, reader sdkmetric.Reader) map[string]int64 {
 				key := m.Name
 
 				for _, kv := range point.Attributes.ToSlice() {
-					key += " " + string(kv.Key) + "=" + kv.Value.Emit()
+					key += " " + string(kv.Key) + "=" + kv.Value.AsString()
 				}
 
 				counts[key] += point.Value
