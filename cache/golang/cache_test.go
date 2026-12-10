@@ -229,7 +229,7 @@ func TestMetrics(t *testing.T) {
 	c.send(request{ID: 4, Command: "put", ActionID: id("b"), OutputID: id("b"), BodySize: 9}, []byte("short"))
 	c.read()
 
-	waitFor(t, s, "go/action/")
+	waitFor(t, s, "golang/actions/")
 
 	fresh := connect(t, serveMetered(t, s, t.TempDir(), provider))
 	fresh.send(request{ID: 1, Command: "get", ActionID: id("a")})
