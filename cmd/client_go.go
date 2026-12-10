@@ -11,7 +11,7 @@ import (
 var clientGoCmd = &cobra.Command{
 	Use:   "go",
 	Short: "Connect the go command to the go cache",
-	Long:  "Connect the go command to the go cache: relay the GOCACHEPROG protocol between stdin and stdout and ~/.build-cache/go.sock until the cache closes the connection. setup go points GOCACHEPROG at this command.",
+	Long:  "Connect the go command to the go cache: relay its GOCACHEPROG protocol between stdin and stdout and ~/.build-cache/go.sock until the cache closes the connection. setup go points GOCACHEPROG at this command.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return clientGo(goSocket, cmd.InOrStdin(), cmd.OutOrStdout())
@@ -43,7 +43,7 @@ func clientGo(socket string, stdin io.Reader, stdout io.Writer) error {
 	return err
 }
 
-// executable returns the path of the running build-cache, for build tools to run it by.
+// executable returns the path of the running build-cache, for build tools to run.
 func executable() string {
 	path, err := os.Executable()
 	cobra.CheckErr(err)

@@ -19,10 +19,9 @@ import (
 	"github.com/orianna-ai/build-cache/store"
 )
 
-// Cache is a Go build cache. The go command speaks to the program GOCACHEPROG names in JSON lines
-// over its stdin and stdout, so that program connects them to the cache's socket, as `build-cache
-// client go` does. The go command asks for each action's output by action ID and
-// reads it from a file the cache names, so outputs are kept in `Dir` as well as in the store.
+// Cache is a Go build cache. The go command speaks JSON lines to the program GOCACHEPROG names,
+// such as `build-cache client go`, which relays them to the cache's socket. The go command reads
+// each output from a file the cache names, so outputs are kept in `Dir` as well as in the store.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
 	Logger *slog.Logger
@@ -41,7 +40,7 @@ type Cache struct {
 // maxUploads is how many outputs the cache uploads at once. The rest wait their turn on disk.
 const maxUploads = 16
 
-// request is a request from the go command. A put's output follows it, as a JSON string.
+// request is a request from the go command. A put's output follows it, as a base64 JSON string.
 type request struct {
 	ID       int64
 	Command  string

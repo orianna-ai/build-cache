@@ -34,9 +34,6 @@ With Bazel 8.7 or later, `setup bazel` also shares the files Bazel downloads for
 repositories, which it otherwise keeps in its repository cache. An older Bazel warns about a line
 of the bazelrc it doesn't know and keeps the HTTP cache.
 
-`setup go` needs Go 1.24 or later: the go command only reaches a cache through a program it runs,
-so `GOCACHEPROG` runs build-cache to connect it to the go cache.
-
 Serve the build cache while you build:
 
 ```sh

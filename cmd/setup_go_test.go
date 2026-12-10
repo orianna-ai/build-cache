@@ -12,10 +12,10 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestMain runs the test binary as client go, connected to the socket in `GO_CACHE_TEST_SOCKET`,
+// TestMain runs the test binary as client go, connected to the socket in `GOCACHE_TEST_SOCKET`,
 // when TestSetupGoConnects's go command runs it as its GOCACHEPROG.
 func TestMain(m *testing.M) {
-	if socket := os.Getenv("GO_CACHE_TEST_SOCKET"); socket != "" {
+	if socket := os.Getenv("GOCACHE_TEST_SOCKET"); socket != "" {
 		if err := clientGo(socket, os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -27,9 +27,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// TestSetupGo checks that GOCACHEPROG is exported as client go, quoted the way the go command
-// splits it, that a GOCACHEPROG that's already set is left as it is, and that a shell that exits on
-// the first failure runs the code either way.
+// TestSetupGo checks that GOCACHEPROG is exported as client go, quoted the way the go command splits
+// it, that one that's already set is left as it is, and that the code runs under `set -eu`.
 func TestSetupGo(t *testing.T) {
 	for _, test := range []struct {
 		name       string
@@ -79,9 +78,8 @@ func TestSetupGo(t *testing.T) {
 	}
 }
 
-// TestSetupGoConnects checks that the go command reaches the go cache through the GOCACHEPROG that
-// setup go exports, by building a program with it, run from a path with characters the go command
-// splits on.
+// TestSetupGoConnects builds a program through the GOCACHEPROG that setup go exports, with
+// build-cache at a path that has characters the go command splits on.
 func TestSetupGoConnects(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the standard library")
@@ -151,7 +149,7 @@ func TestSetupGoConnects(t *testing.T) {
 		"GOCACHEPROG=",
 		"GOFLAGS=",
 		"GOTOOLCHAIN=local",
-		"GO_CACHE_TEST_SOCKET="+socket,
+		"GOCACHE_TEST_SOCKET="+socket,
 		"OUT="+filepath.Join(t.TempDir(), "example"),
 	)
 
@@ -161,7 +159,7 @@ func TestSetupGoConnects(t *testing.T) {
 }
 
 // TestClientGo checks that client go fails when the go cache isn't being served, so the go command
-// reports it rather than building without a cache it was told to use.
+// reports it.
 func TestClientGo(t *testing.T) {
 	if err := clientGo(filepath.Join(t.TempDir(), "go.sock"), nil, nil); err == nil {
 		t.Fatal("got no error with no go cache")

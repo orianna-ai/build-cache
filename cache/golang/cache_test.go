@@ -131,10 +131,9 @@ func id(s string) []byte {
 	return sum[:]
 }
 
-// TestProtocol checks that a miss is a miss, that a put is answered with a file holding the
-// output, that a get then finds it, in the cache's directory and, once uploaded, in the store from
-// a cache with an empty directory, and that an empty output needs no body. It checks that a body
-// of the wrong size is refused, and that close is answered.
+// TestProtocol checks each request: a get misses, a put answers with a file holding the output, a
+// get then finds it on disk and, from a cache with an empty directory, in the store, an empty
+// output needs no body, a body of the wrong size is refused, and close is answered.
 func TestProtocol(t *testing.T) {
 	s := memory.NewStore(memory.Config{})
 	dir := t.TempDir()

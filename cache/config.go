@@ -11,8 +11,8 @@ type Config struct {
 	// Go cache isn't served.
 	GoSocket string
 
-	// GoDir is where the Go cache keeps the outputs the go command reads, which it reads from disk.
-	// It must be set if `GoSocket` is.
+	// GoDir is where the Go cache keeps actions and outputs on disk, since the go command reads
+	// outputs from files. It must be set if `GoSocket` is.
 	GoDir string
 
 	// HTTPAddress is the TCP address to serve the HTTP cache on, for ccache, Gradle and the other
