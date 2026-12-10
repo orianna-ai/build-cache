@@ -29,11 +29,14 @@ func TestMain(m *testing.M) {
 		}
 
 		go func() {
-			io.Copy(conn, os.Stdin)
-			conn.(*net.UnixConn).CloseWrite()
+			_, _ = io.Copy(conn, os.Stdin)
+			_ = conn.(*net.UnixConn).CloseWrite()
 		}()
 
-		io.Copy(os.Stdout, conn)
+		if _, err := io.Copy(os.Stdout, conn); err != nil {
+			os.Exit(1)
+		}
+
 		os.Exit(0)
 	}
 
