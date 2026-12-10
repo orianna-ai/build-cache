@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/orianna-ai/build-cache/cache/bazel"
-	"github.com/orianna-ai/build-cache/cache/gocache"
+	"github.com/orianna-ai/build-cache/cache/golang"
 	"github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/cache/llvm"
 	"github.com/orianna-ai/build-cache/store"
@@ -22,7 +22,7 @@ import (
 type Server struct {
 	bazelCache    *bazel.Cache
 	bazelListener net.Listener
-	goCache       *gocache.Cache
+	goCache       *golang.Cache
 	goListener    net.Listener
 	httpCache     *http.Cache
 	httpListener  net.Listener
@@ -78,7 +78,7 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 		}
 
 		server.goListener = listener
-		server.goCache = &gocache.Cache{
+		server.goCache = &golang.Cache{
 			Dir:    config.GoDir,
 			Logger: logger,
 			Store:  store,
