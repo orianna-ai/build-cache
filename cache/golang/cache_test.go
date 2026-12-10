@@ -187,7 +187,7 @@ func TestProtocol(t *testing.T) {
 	}
 
 	// A fresh cache with the same store, once the first has uploaded what it was given.
-	for _, key := range []string{"go/action/", "go/output/"} {
+	for _, key := range []string{"golang/actions/", "golang/outputs/"} {
 		waitFor(t, s, key)
 	}
 
@@ -402,7 +402,7 @@ func waitUploads(t *testing.T, s store.Store, dir string) {
 		}
 
 		eventually(t, func() bool {
-			_, err := s.Stat(context.Background(), "go/action/"+entry.Name())
+			_, err := s.Stat(context.Background(), "golang/actions/"+entry.Name())
 			return err == nil
 		})
 	}

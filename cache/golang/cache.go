@@ -30,7 +30,8 @@ type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.
 	Logger *slog.Logger
 
-	// Store is where the cache keeps its actions and outputs, under `go/action/` and `go/output/`.
+	// Store is where the cache keeps its actions and outputs, under `golang/actions/` and
+	// `golang/outputs/`.
 	Store store.Store
 
 	// Dir is where the cache keeps the actions and outputs the go command has read or written. It's
@@ -332,7 +333,7 @@ func (c *Cache) record(ctx context.Context, command string, result string) {
 
 // fetch reads an action and its output from the store into `Dir`.
 func (c *Cache) fetch(ctx context.Context, actionID string) (action, error) {
-	body, _, err := c.Store.Get(ctx, "go/action/"+actionID)
+	body, _, err := c.Store.Get(ctx, "golang/actions/"+actionID)
 	if err != nil {
 		return action{}, err
 	}
@@ -364,7 +365,7 @@ func (c *Cache) fetchOutput(ctx context.Context, outputID string, size int64) er
 		return c.writeLocalOutput(outputID, nil)
 	}
 
-	body, _, err := c.Store.Get(ctx, "go/output/"+outputID)
+	body, _, err := c.Store.Get(ctx, "golang/outputs/"+outputID)
 	if err != nil {
 		return err
 	}
@@ -396,7 +397,7 @@ func (c *Cache) upload(actionID string, a action) error {
 			return err
 		}
 
-		err = c.Store.Put(ctx, "go/output/"+a.OutputID, file, a.Size)
+		err = c.Store.Put(ctx, "golang/outputs/"+a.OutputID, file, a.Size)
 		file.Close()
 
 		if err != nil {
@@ -409,7 +410,7 @@ func (c *Cache) upload(actionID string, a action) error {
 		return err
 	}
 
-	return c.Store.Put(ctx, "go/action/"+actionID, bytes.NewReader(value), int64(len(value)))
+	return c.Store.Put(ctx, "golang/actions/"+actionID, bytes.NewReader(value), int64(len(value)))
 }
 
 // readLocalAction reads an action from `Dir`, if its output is there too.
