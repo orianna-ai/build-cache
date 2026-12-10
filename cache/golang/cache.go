@@ -20,8 +20,8 @@ import (
 )
 
 // Cache is a Go build cache. The go command speaks to the program GOCACHEPROG names in JSON lines
-// over its stdin and stdout, so that program connects them to the cache's socket, for example
-// `socat - UNIX-CONNECT:<socket>`. The go command asks for each action's output by action ID and
+// over its stdin and stdout, so that program connects them to the cache's socket, as `build-cache
+// client go` does. The go command asks for each action's output by action ID and
 // reads it from a file the cache names, so outputs are kept in `Dir` as well as in the store.
 type Cache struct {
 	// Logger logs requests that fail for any reason other than a miss.

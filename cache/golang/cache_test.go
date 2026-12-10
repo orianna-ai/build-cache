@@ -19,8 +19,8 @@ import (
 	"github.com/orianna-ai/build-cache/store/memory"
 )
 
-// TestMain lets the test binary stand in for socat, connecting its stdin and stdout to the socket
-// in `GOCACHE_TEST_SOCKET`, so the go command can reach a cache under test without socat.
+// TestMain lets the test binary stand in for client go, connecting its stdin and stdout to the
+// socket in `GOCACHE_TEST_SOCKET`, so the go command can reach a cache under test.
 func TestMain(m *testing.M) {
 	if socket := os.Getenv("GOCACHE_TEST_SOCKET"); socket != "" {
 		conn, err := net.Dial("unix", socket)

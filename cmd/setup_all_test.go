@@ -16,7 +16,7 @@ func TestSetupAll(t *testing.T) {
 	t.Setenv("GRADLE_USER_HOME", "")
 	t.Setenv("XCODE_XCCONFIG_FILE", "")
 
-	script, err := setupAll("127.0.0.1:12322", "/tmp/go.sock", "127.0.0.1:12321", "/tmp/llvm.sock")
+	script, err := setupAll("127.0.0.1:12322", "/usr/local/bin/build-cache", "127.0.0.1:12321", "/tmp/llvm.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
