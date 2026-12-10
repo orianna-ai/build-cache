@@ -1,4 +1,3 @@
-// Package golang serves a store to the go command as its GOCACHEPROG.
 package golang
 
 import (
