@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -52,13 +52,6 @@ func TestMain(m *testing.M) {
 func serve(t *testing.T, s store.Store, dir string) string {
 	t.Helper()
 
-	return serveMetered(t, s, dir, nil)
-}
-
-// serveMetered is serve with the cache's metrics recorded by `provider`.
-func serveMetered(t *testing.T, s store.Store, dir string, provider metric.MeterProvider) string {
-	t.Helper()
-
 	ctx, cancel := context.WithCancel(context.Background())
 	socket := filepath.Join(t.TempDir(), "go.sock")
 
@@ -67,7 +60,7 @@ func serveMetered(t *testing.T, s store.Store, dir string, provider metric.Meter
 		t.Fatal(err)
 	}
 
-	cache := &Cache{Dir: dir, Logger: slog.New(slog.DiscardHandler), MeterProvider: provider, Store: s}
+	cache := &Cache{Dir: dir, Logger: slog.New(slog.DiscardHandler), Store: s}
 
 	done := make(chan error)
 	go func() {
@@ -213,9 +206,9 @@ func TestProtocol(t *testing.T) {
 func TestMetrics(t *testing.T) {
 	s := memory.NewStore(memory.Config{})
 	reader := sdkmetric.NewManualReader()
-	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 
-	c := connect(t, serveMetered(t, s, t.TempDir(), provider))
+	c := connect(t, serve(t, s, t.TempDir()))
 
 	c.send(request{ID: 1, Command: "get", ActionID: id("a")})
 	c.read()
@@ -231,7 +224,7 @@ func TestMetrics(t *testing.T) {
 
 	waitFor(t, s, "golang/actions/")
 
-	fresh := connect(t, serveMetered(t, s, t.TempDir(), provider))
+	fresh := connect(t, serve(t, s, t.TempDir()))
 	fresh.send(request{ID: 1, Command: "get", ActionID: id("a")})
 	fresh.read()
 

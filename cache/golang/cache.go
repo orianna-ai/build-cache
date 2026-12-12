@@ -18,7 +18,6 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/semconv/v1.43.0/rpcconv"
 
@@ -39,9 +38,6 @@ type Cache struct {
 	// Dir is where the cache keeps the actions and outputs the go command has read or written. It's
 	// created if it doesn't exist.
 	Dir string
-
-	// MeterProvider records the cache's metrics. If it's nil, the global one does.
-	MeterProvider metric.MeterProvider
 
 	uploads   sync.WaitGroup
 	uploading chan struct{}
@@ -94,7 +90,10 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 
 	c.uploading = make(chan struct{}, maxUploads)
 
-	if err := c.meter(); err != nil {
+	var err error
+
+	c.duration, err = rpcconv.NewServerCallDuration(otel.Meter("github.com/orianna-ai/build-cache/cache/golang"))
+	if err != nil {
 		return err
 	}
 
@@ -294,21 +293,6 @@ func (c *Cache) put(r request, body []byte) (resp response) {
 	})
 
 	return response{ID: r.ID, DiskPath: c.outputPath(outputID)}
-}
-
-// meter creates the cache's metrics.
-func (c *Cache) meter() error {
-	provider := c.MeterProvider
-	if provider == nil {
-		provider = otel.GetMeterProvider()
-	}
-
-	var err error
-	c.duration, err = rpcconv.NewServerCallDuration(
-		provider.Meter("github.com/orianna-ai/build-cache/cache/golang"),
-	)
-
-	return err
 }
 
 // record records how long a request with `method` took since `start`, and its `result`.
