@@ -19,6 +19,8 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/semconv/v1.43.0/rpcconv"
 
 	"github.com/orianna-ai/build-cache/store"
 )
@@ -43,8 +45,7 @@ type Cache struct {
 
 	uploads   sync.WaitGroup
 	uploading chan struct{}
-	requests  metric.Int64Counter
-	uploaded  metric.Int64Counter
+	duration  rpcconv.ServerCallDuration
 }
 
 // maxUploads is how many outputs the cache uploads at once. The rest wait their turn on disk.
@@ -209,6 +210,7 @@ func (c *Cache) serveConn(ctx context.Context, conn net.Conn) {
 // get finds an action's output in `Dir`, or else fetches it from the store into `Dir`. A store
 // that fails is answered as a miss, so the go command builds the action itself.
 func (c *Cache) get(ctx context.Context, r request) response {
+	start := time.Now()
 	actionID := hex.EncodeToString(r.ActionID)
 
 	result := "hit_local"
@@ -224,19 +226,19 @@ func (c *Cache) get(ctx context.Context, r request) response {
 			c.Logger.Warn("failed to get go cache action", slog.String("action", actionID), slog.Any("error", err))
 		}
 
-		c.record(ctx, "get", "miss")
+		c.record(ctx, "get", "miss", start)
 
 		return response{ID: r.ID, Miss: true}
 	}
 
 	outputID, err := hex.DecodeString(a.OutputID)
 	if err != nil {
-		c.record(ctx, "get", "miss")
+		c.record(ctx, "get", "miss", start)
 
 		return response{ID: r.ID, Miss: true}
 	}
 
-	c.record(ctx, "get", result)
+	c.record(ctx, "get", result, start)
 
 	return response{
 		ID:       r.ID,
@@ -250,11 +252,13 @@ func (c *Cache) get(ctx context.Context, r request) response {
 // put writes an action and its output to `Dir` and answers with the output's path, then uploads
 // both to the store in the background.
 func (c *Cache) put(r request, body []byte) (resp response) {
+	start := time.Now()
+
 	defer func() {
 		if resp.Err != "" {
-			c.record(context.Background(), "put", "error")
+			c.record(context.Background(), "put", "error", start)
 		} else {
-			c.record(context.Background(), "put", "stored")
+			c.record(context.Background(), "put", "stored", start)
 		}
 	}()
 
@@ -284,14 +288,9 @@ func (c *Cache) put(r request, body []byte) (resp response) {
 	}
 
 	c.uploads.Go(func() {
-		result := "uploaded"
-
 		if err := c.upload(actionID, a); err != nil {
-			result = "error"
 			c.Logger.Warn("failed to put go cache action", slog.String("action", actionID), slog.Any("error", err))
 		}
-
-		c.uploaded.Add(context.Background(), 1, metric.WithAttributes(attribute.String("result", result)))
 	})
 
 	return response{ID: r.ID, DiskPath: c.outputPath(outputID)}
@@ -304,31 +303,23 @@ func (c *Cache) meter() error {
 		provider = otel.GetMeterProvider()
 	}
 
-	meter := provider.Meter("github.com/orianna-ai/build-cache/cache/golang")
-
 	var err error
-
-	c.requests, err = meter.Int64Counter(
-		"build_cache.golang.requests",
-		metric.WithDescription("Requests from the go command, by command and result: a get is a hit_local, hit_store or miss, and a put is stored or an error."),
-		metric.WithUnit("{request}"),
-	)
-	if err != nil {
-		return err
-	}
-
-	c.uploaded, err = meter.Int64Counter(
-		"build_cache.golang.uploads",
-		metric.WithDescription("Outputs uploaded to the store after a put, by result: uploaded or error."),
-		metric.WithUnit("{upload}"),
+	c.duration, err = rpcconv.NewServerCallDuration(
+		provider.Meter("github.com/orianna-ai/build-cache/cache/golang"),
 	)
 
 	return err
 }
 
-// record counts a request with `command` and `result`.
-func (c *Cache) record(ctx context.Context, command string, result string) {
-	c.requests.Add(ctx, 1, metric.WithAttributes(attribute.String("command", command), attribute.String("result", result)))
+// record records how long a request with `method` took since `start`, and its `result`.
+func (c *Cache) record(ctx context.Context, method string, result string, start time.Time) {
+	c.duration.Record(
+		ctx,
+		time.Since(start).Seconds(),
+		"gocacheprog",
+		semconv.RPCMethod(method),
+		attribute.String("build_cache.result", result),
+	)
 }
 
 // fetch reads an action and its output from the store into `Dir`.

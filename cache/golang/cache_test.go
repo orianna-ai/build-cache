@@ -209,7 +209,7 @@ func TestProtocol(t *testing.T) {
 	}
 }
 
-// TestMetrics checks that requests are counted by command and result, and uploads by result.
+// TestMetrics checks that each request's duration is recorded by method and result.
 func TestMetrics(t *testing.T) {
 	s := memory.NewStore(memory.Config{})
 	reader := sdkmetric.NewManualReader()
@@ -235,22 +235,15 @@ func TestMetrics(t *testing.T) {
 	fresh.send(request{ID: 1, Command: "get", ActionID: id("a")})
 	fresh.read()
 
-	want := map[string]int64{
-		"build_cache.golang.requests command=get result=miss":      1,
-		"build_cache.golang.requests command=put result=stored":    1,
-		"build_cache.golang.requests command=get result=hit_local": 1,
-		"build_cache.golang.requests command=put result=error":     1,
-		"build_cache.golang.requests command=get result=hit_store": 1,
-		"build_cache.golang.uploads result=uploaded":               1,
+	want := map[string]uint64{
+		"get miss":      1,
+		"put stored":    1,
+		"get hit_local": 1,
+		"put error":     1,
+		"get hit_store": 1,
 	}
 
-	var got map[string]int64
-
-	eventually(t, func() bool {
-		got = counts(t, reader)
-
-		return len(got) == len(want)
-	})
+	got := counts(t, reader)
 
 	for key, count := range want {
 		if got[key] != count {
@@ -259,8 +252,8 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
-// counts reads the counters `reader` has recorded, keyed by name and attributes.
-func counts(t *testing.T, reader sdkmetric.Reader) map[string]int64 {
+// counts reads how many request durations `reader` has recorded, keyed by method and result.
+func counts(t *testing.T, reader sdkmetric.Reader) map[string]uint64 {
 	t.Helper()
 
 	var data metricdata.ResourceMetrics
@@ -268,23 +261,19 @@ func counts(t *testing.T, reader sdkmetric.Reader) map[string]int64 {
 		t.Fatal(err)
 	}
 
-	counts := map[string]int64{}
+	counts := map[string]uint64{}
 
 	for _, scope := range data.ScopeMetrics {
 		for _, m := range scope.Metrics {
-			sum, ok := m.Data.(metricdata.Sum[int64])
-			if !ok {
+			histogram, ok := m.Data.(metricdata.Histogram[float64])
+			if m.Name != "rpc.server.call.duration" || !ok {
 				continue
 			}
 
-			for _, point := range sum.DataPoints {
-				key := m.Name
-
-				for _, kv := range point.Attributes.ToSlice() {
-					key += " " + string(kv.Key) + "=" + kv.Value.AsString()
-				}
-
-				counts[key] += point.Value
+			for _, point := range histogram.DataPoints {
+				method, _ := point.Attributes.Value("rpc.method")
+				result, _ := point.Attributes.Value("build_cache.result")
+				counts[method.AsString()+" "+result.AsString()] += point.Count
 			}
 		}
 	}
