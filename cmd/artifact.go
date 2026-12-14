@@ -334,13 +334,12 @@ func unpackOutputs(reader io.Reader, outputs []string, stderr io.Writer) error {
 			return err
 		}
 
-		name := path.Clean(header.Name)
-
-		if skippedPrefix != "" && strings.HasPrefix(name, skippedPrefix) {
+		if skippedPrefix != "" && strings.HasPrefix(header.Name, skippedPrefix) {
 			continue
 		}
 
 		skippedPrefix = ""
+		name := path.Clean(header.Name)
 
 		index := slices.IndexFunc(outputs, func(output string) bool {
 			return outputName(output) == name

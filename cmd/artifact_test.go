@@ -668,6 +668,13 @@ func TestRestoreArtifactRestoresSharedOutputs(t *testing.T) {
 	putTestOutput(t, memoryStore, "key", archive)
 	putTestOutput(t, memoryStore, "twice", append(slices.Clone(archive), archive[5]))
 
+	t.Chdir(dir)
+	putTestOutput(t, memoryStore, "root", []testEntry{
+		{name: "./", mode: 0o755, kind: tar.TypeDir},
+		{name: "./app/", mode: 0o755, kind: tar.TypeDir},
+		{name: "./app/bin", mode: 0o755, kind: tar.TypeReg, contents: "app"},
+	})
+
 	incompressible := make([]byte, 1<<20)
 	rand.New(rand.NewSource(1)).Read(incompressible)
 
@@ -699,6 +706,7 @@ func TestRestoreArtifactRestoresSharedOutputs(t *testing.T) {
 		{name: "an output not saved", key: "key", asked: []string{other, app, deps, log}, want: []string{app, deps, log}, wantStderr: kept(other)},
 		{name: "outputs not asked for and not saved", key: "key", asked: []string{app, other}, want: []string{app}, wantStderr: skipped(deps) + skipped(log) + kept(other)},
 		{name: "an output inside one not asked for", key: "key", asked: []string{bin, log}, want: []string{log}, wantStderr: skipped(deps) + skipped(app) + kept(bin)},
+		{name: "an output inside the directory saved from", key: "root", asked: []string{"app"}, wantStderr: skipped("."), wantErr: true},
 		{name: "no output saved", key: "key", asked: []string{other}, wantStderr: skipped(deps) + skipped(app) + skipped(log), wantErr: true},
 		{name: "an output saved twice", key: "twice", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
 		{name: "a cut archive", key: "cut", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
