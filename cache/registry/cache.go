@@ -386,7 +386,7 @@ func (c *Cache) upstream(
 
 	url := fmt.Sprintf(
 		"%s://%s/v2/%s/%s/%s",
-		repo.Registry.Scheme(),
+		repo.Scheme(),
 		repo.RegistryStr(),
 		repo.RepositoryStr(),
 		kind,
