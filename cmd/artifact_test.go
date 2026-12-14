@@ -673,6 +673,7 @@ func TestRestoreArtifactRestoresSharedOutputs(t *testing.T) {
 		{name: "./", mode: 0o755, kind: tar.TypeDir},
 		{name: "./app/", mode: 0o755, kind: tar.TypeDir},
 		{name: "./app/bin", mode: 0o755, kind: tar.TypeReg, contents: "app"},
+		archive[5],
 	})
 
 	incompressible := make([]byte, 1<<20)
@@ -706,7 +707,7 @@ func TestRestoreArtifactRestoresSharedOutputs(t *testing.T) {
 		{name: "an output not saved", key: "key", asked: []string{other, app, deps, log}, want: []string{app, deps, log}, wantStderr: kept(other)},
 		{name: "outputs not asked for and not saved", key: "key", asked: []string{app, other}, want: []string{app}, wantStderr: skipped(deps) + skipped(log) + kept(other)},
 		{name: "an output inside one not asked for", key: "key", asked: []string{bin, log}, want: []string{log}, wantStderr: skipped(deps) + skipped(app) + kept(bin)},
-		{name: "an output inside the directory saved from", key: "root", asked: []string{"app"}, wantStderr: skipped("."), wantErr: true},
+		{name: "an output inside the directory saved from", key: "root", asked: []string{"app", log}, want: []string{log}, wantStderr: skipped(".") + kept("app")},
 		{name: "no output saved", key: "key", asked: []string{other}, wantStderr: skipped(deps) + skipped(app) + skipped(log), wantErr: true},
 		{name: "an output saved twice", key: "twice", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
 		{name: "a cut archive", key: "cut", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
