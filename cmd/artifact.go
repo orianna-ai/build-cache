@@ -43,7 +43,7 @@ func restoreCached(
 	outputs []string,
 	stderr io.Writer,
 ) string {
-	restored, err := restoreArtifact(ctx, httpAddress, key, restorePrefixes, outputs)
+	restored, err := restoreArtifact(ctx, httpAddress, key, restorePrefixes, outputs, stderr)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		fmt.Fprintf(stderr, "build-cache: failed to restore %s: %v\n", key, err)
 	}
@@ -253,13 +253,15 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 
 // restoreArtifact replaces `outputs` with the ones in the entry at `key`, or if there's none, the
 // entry stored most recently under the first of `restorePrefixes` that has one, and returns the key
-// it restored. It returns `store.ErrNotFound` if there's no entry to restore.
+// it restored. It returns `store.ErrNotFound` if there's no entry to restore. Outputs that are only
+// in the entry or only in `outputs` are noted on `stderr`.
 func restoreArtifact(
 	ctx context.Context,
 	httpAddress string,
 	key string,
 	restorePrefixes []string,
 	outputs []string,
+	stderr io.Writer,
 ) (string, error) {
 	query := url.Values{}
 	for _, prefix := range restorePrefixes {
@@ -294,13 +296,15 @@ func restoreArtifact(
 		restored = strings.TrimPrefix(header, artifactsPath)
 	}
 
-	return restored, unpackOutputs(response.Body, outputs)
+	return restored, unpackOutputs(response.Body, outputs, stderr)
 }
 
-// unpackOutputs unpacks every output in the archive next to where it goes, and only once all of
-// them have unpacked moves each into place, so an archive that fails to unpack leaves the outputs
-// as they were.
-func unpackOutputs(reader io.Reader, outputs []string) error {
+// unpackOutputs unpacks each of `outputs` in the archive next to where it goes, and only once the
+// whole archive has been read moves each into place, so an archive that fails to unpack leaves the
+// outputs as they were. An output in the archive that isn't one of `outputs` is skipped, and one of
+// `outputs` that isn't in the archive is left as it is, both noted on `stderr`. It fails if the
+// archive holds none of `outputs`.
+func unpackOutputs(reader io.Reader, outputs []string, stderr io.Writer) error {
 	zstdReader, err := zstd.NewReader(reader)
 	if err != nil {
 		return err
@@ -318,19 +322,39 @@ func unpackOutputs(reader io.Reader, outputs []string) error {
 
 	entries := &tarEntries{reader: tar.NewReader(zstdReader)}
 
-	for range outputs {
+	// The directory being skipped, whose entries are those that follow it under this prefix.
+	skipping := ""
+
+	for {
 		header, err := entries.Next()
-		if err != nil {
+		if errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
 			return err
 		}
 
+		if skipping != "" && strings.HasPrefix(header.Name, skipping) {
+			continue
+		}
+
+		skipping = ""
 		name := path.Clean(header.Name)
 
 		index := slices.IndexFunc(outputs, func(output string) bool {
 			return outputName(output) == name
 		})
-		if index < 0 || unpacked[index] != "" {
-			return fmt.Errorf("%q is not one of the outputs", header.Name)
+		if index < 0 {
+			fmt.Fprintf(stderr, "build-cache: skipped %s, which is not one of the outputs\n", name)
+
+			if header.Typeflag == tar.TypeDir {
+				skipping = strings.TrimSuffix(name, "/") + "/"
+			}
+
+			continue
+		}
+
+		if unpacked[index] != "" {
+			return fmt.Errorf("%q is in the archive twice", header.Name)
 		}
 
 		if err := os.MkdirAll(filepath.Dir(outputs[index]), 0o755); err != nil {
@@ -343,19 +367,21 @@ func unpackOutputs(reader io.Reader, outputs []string) error {
 		}
 	}
 
-	if header, err := entries.Next(); !errors.Is(err, io.EOF) {
-		if err != nil {
-			return err
-		}
-
-		return fmt.Errorf("%q is not one of the outputs", header.Name)
-	}
-
 	if _, err := io.Copy(io.Discard, zstdReader); err != nil {
 		return err
 	}
 
+	if !slices.ContainsFunc(unpacked, func(temporary string) bool { return temporary != "" }) {
+		return errors.New("the archive holds none of the outputs")
+	}
+
 	for i, output := range outputs {
+		if unpacked[i] == "" {
+			fmt.Fprintf(stderr, "build-cache: kept %s, which is not in the archive\n", output)
+
+			continue
+		}
+
 		if err := os.RemoveAll(output); err != nil {
 			return err
 		}

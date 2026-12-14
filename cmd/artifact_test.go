@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -125,6 +126,9 @@ func TestRunRestoreAndSave(t *testing.T) {
 		{name: "unclean key", key: "deps-1/", wantErr: true},
 		{name: "unclean prefix", key: "deps-1", prefixes: []string{"../deps-"}, wantErr: true},
 		{name: "nested outputs", key: "deps-1", outputs: []string{dir, output}, wantErr: true},
+		{name: "an output not saved", key: "deps-1", outputs: []string{output, filepath.Join(dir, "other")}, want: "deps-1\n"},
+		{name: "no output saved", key: "deps-1", outputs: []string{filepath.Join(dir, "other")}},
+		{name: "no output saved failing", key: "deps-1", outputs: []string{filepath.Join(dir, "other")}, failOnMiss: true, wantErr: true},
 	}
 
 	for _, test := range tests {
@@ -420,7 +424,7 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := restoreArtifact(ctx, address, "ios", nil, []string{app}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "ios", nil, []string{app}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -433,20 +437,20 @@ func TestRestoreOutput(t *testing.T) {
 		t.Fatalf("got %v for the stale file, want it removed", err)
 	}
 
-	if _, err := restoreArtifact(ctx, address, "android", nil, []string{apk}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "android", nil, []string{apk}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
 	assertTestFile(t, apk, "apk", 0o644)
 
-	if _, err := restoreArtifact(ctx, address, "missing", nil, []string{filepath.Join(dir, "restored", "missing")}); !errors.Is(err, store.ErrNotFound) {
+	if _, err := restoreArtifact(ctx, address, "missing", nil, []string{filepath.Join(dir, "restored", "missing")}, io.Discard); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v restoring a missing key, want %v", err, store.ErrNotFound)
 	}
 
 	for _, key := range []string{"missing", "corrupt", "elsewhere", "escape"} {
 		target := filepath.Join(dir, "restored", key)
 
-		if _, err := restoreArtifact(ctx, address, key, nil, []string{target}); err == nil {
+		if _, err := restoreArtifact(ctx, address, key, nil, []string{target}, io.Discard); err == nil {
 			t.Fatalf("got nil error restoring %s, want one", key)
 		}
 
@@ -575,8 +579,7 @@ func assertTestFile(t *testing.T, file string, contents string, mode os.FileMode
 }
 
 // TestSaveCachedSavesEachOutput checks that the outputs saved under a key are each restored to their
-// own path, in whatever order they are asked for, and that a key that doesn't hold exactly the
-// outputs asked for restores none of them.
+// own path, in whatever order they are asked for.
 func TestSaveCachedSavesEachOutput(t *testing.T) {
 	server := httptest.NewServer(&httpcache.Cache{
 		Logger: slog.New(slog.DiscardHandler),
@@ -615,7 +618,7 @@ func TestSaveCachedSavesEachOutput(t *testing.T) {
 		}
 	}
 
-	if _, err := restoreArtifact(ctx, address, "key", nil, []string{outputs[2], outputs[0], outputs[1]}); err != nil {
+	if _, err := restoreArtifact(ctx, address, "key", nil, []string{outputs[2], outputs[0], outputs[1]}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -628,33 +631,124 @@ func TestSaveCachedSavesEachOutput(t *testing.T) {
 			t.Fatalf("got %s %q, want %q", file, data, want)
 		}
 	}
+}
 
+// TestRestoreOutputsSavedAndAskedFor checks that only the outputs that are both saved under a key
+// and asked for are restored: any other saved output is skipped, entries and all, and any other
+// output asked for is left as it is, both noted on stderr. A key that holds none of the outputs
+// asked for, an output twice, or an archive cut part-way restores nothing, whatever was skipped.
+func TestRestoreOutputsSavedAndAskedFor(t *testing.T) {
+	memoryStore := memory.NewStore(memory.Config{})
+
+	server := httptest.NewServer(&httpcache.Cache{
+		Logger: slog.New(slog.DiscardHandler),
+		Store:  memoryStore,
+	})
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	app := filepath.Join(dir, "app")
+	deps := filepath.Join(dir, "deps")
+	log := filepath.Join(dir, "log")
 	other := filepath.Join(dir, "other")
+	bin := filepath.Join(app, "bin")
 
-	for name, asked := range map[string][]string{
-		"more outputs":       append([]string{other}, outputs...),
-		"fewer outputs":      outputs[:2],
-		"a different output": {outputs[0], outputs[1], other},
-	} {
-		for _, target := range append([]string{other}, outputs...) {
-			if err := os.RemoveAll(target); err != nil {
+	entries := []testEntry{
+		{name: deps + "/", mode: 0o755, kind: tar.TypeDir},
+		{name: deps + "/lock", mode: 0o644, kind: tar.TypeReg, contents: "deps"},
+		{name: app + "/", mode: 0o755, kind: tar.TypeDir},
+		{name: app + "/bin/", mode: 0o755, kind: tar.TypeDir},
+		{name: app + "/bin/app", mode: 0o755, kind: tar.TypeReg, contents: "app"},
+		{name: log, mode: 0o644, kind: tar.TypeReg, contents: "log"},
+	}
+	putTestOutput(t, memoryStore, "key", entries)
+	putTestOutput(t, memoryStore, "twice", append(entries, entries[5]))
+
+	// Contents that don't compress, so the archive is cut after its first outputs.
+	contents := make([]byte, 1<<20)
+	rand.New(rand.NewSource(1)).Read(contents)
+
+	cut := buildTestOutput(t, append(entries[:5:5], testEntry{name: log, mode: 0o644, kind: tar.TypeReg, contents: string(contents)}))
+	putTestBytes(t, memoryStore, "cut", cut[:len(cut)/2])
+
+	restored := map[string]string{
+		app:  filepath.Join(app, "bin", "app"),
+		deps: filepath.Join(deps, "lock"),
+		log:  log,
+	}
+
+	skipped := func(output string) string {
+		return "build-cache: skipped " + output + ", which is not one of the outputs\n"
+	}
+	kept := func(output string) string {
+		return "build-cache: kept " + output + ", which is not in the archive\n"
+	}
+
+	tests := []struct {
+		name       string
+		key        string
+		asked      []string
+		want       []string
+		wantStderr string
+		wantErr    bool
+	}{
+		{name: "an extra output", key: "key", asked: []string{log, app}, want: []string{log, app}, wantStderr: skipped(deps)},
+		{name: "a missing output", key: "key", asked: []string{other, app, deps, log}, want: []string{app, deps, log}, wantStderr: kept(other)},
+		{name: "an extra and a missing output", key: "key", asked: []string{app, other}, want: []string{app}, wantStderr: skipped(deps) + skipped(log) + kept(other)},
+		{name: "an output inside an extra one", key: "key", asked: []string{bin, log}, want: []string{log}, wantStderr: skipped(deps) + skipped(app) + kept(bin)},
+		{name: "no shared output", key: "key", asked: []string{other}, wantStderr: skipped(deps) + skipped(app) + skipped(log), wantErr: true},
+		{name: "an output twice", key: "twice", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
+		{name: "a cut archive", key: "cut", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			targets := []string{app, deps, log, other}
+
+			for _, target := range targets {
+				if err := os.RemoveAll(target); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := os.WriteFile(target, []byte("kept"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var stderr bytes.Buffer
+
+			_, err := restoreArtifact(ctx, address, test.key, nil, test.asked, &stderr)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("got %v, want an error: %t", err, test.wantErr)
+			}
+
+			if stderr.String() != test.wantStderr {
+				t.Fatalf("got %q on stderr, want %q", stderr.String(), test.wantStderr)
+			}
+
+			for _, target := range targets {
+				file, want := target, "kept"
+				if slices.Contains(test.want, target) {
+					file, want = restored[target], filepath.Base(target)
+				}
+
+				if data, _ := os.ReadFile(file); string(data) != want {
+					t.Fatalf("got %s %q, want %q", file, data, want)
+				}
+			}
+
+			left, err := os.ReadDir(dir)
+			if err != nil {
 				t.Fatal(err)
 			}
 
-			if err := os.WriteFile(target, []byte("kept\n"), 0o644); err != nil {
-				t.Fatal(err)
+			if len(left) != len(targets) {
+				t.Fatalf("got %d entries next to the outputs, want %d with no temporary ones", len(left), len(targets))
 			}
-		}
-
-		if _, err := restoreArtifact(ctx, address, "key", nil, asked); err == nil {
-			t.Fatalf("restored %s than were saved", name)
-		}
-
-		for _, target := range append([]string{other}, outputs...) {
-			if data, _ := os.ReadFile(target); string(data) != "kept\n" {
-				t.Fatalf("got %s %q after restoring %s, want it kept", target, data, name)
-			}
-		}
+		})
 	}
 }
 
