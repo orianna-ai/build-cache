@@ -18,7 +18,7 @@ var (
 var restoreCmd = &cobra.Command{
 	Use:   "restore --key KEY [--restore-prefix PREFIX...] --output PATH [--output PATH...]",
 	Short: "Restore outputs from the cache",
-	Long:  "Restore the outputs saved under the key, or if there are none, the outputs saved most recently under the first restore prefix that has any, and print the key restored. A miss, or a cache that can't be reached, leaves the outputs alone and exits 0, unless --fail-on-miss is set.",
+	Long:  "Restore the outputs saved under the key, or if there are none, the outputs saved most recently under the first restore prefix that has any, and print the key restored. Only outputs that are both saved and asked for are restored: any other saved output is skipped, any other --output is left as it is, and stderr says which. Saved outputs that share none with those asked for are a miss. A miss, or a cache that can't be reached, leaves the outputs alone and exits 0, unless --fail-on-miss is set.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runRestore(
