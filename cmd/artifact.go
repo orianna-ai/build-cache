@@ -322,8 +322,8 @@ func unpackOutputs(reader io.Reader, outputs []string, stderr io.Writer) error {
 
 	entries := &tarEntries{reader: tar.NewReader(zstdReader)}
 
-	// The directory being skipped, whose entries are those that follow it under this prefix.
-	skipping := ""
+	// A skipped directory's entries are those that follow it under this prefix.
+	skippedPrefix := ""
 
 	for {
 		header, err := entries.Next()
@@ -333,21 +333,22 @@ func unpackOutputs(reader io.Reader, outputs []string, stderr io.Writer) error {
 			return err
 		}
 
-		if skipping != "" && strings.HasPrefix(header.Name, skipping) {
+		name := path.Clean(header.Name)
+
+		if skippedPrefix != "" && strings.HasPrefix(name, skippedPrefix) {
 			continue
 		}
 
-		skipping = ""
-		name := path.Clean(header.Name)
+		skippedPrefix = ""
 
 		index := slices.IndexFunc(outputs, func(output string) bool {
 			return outputName(output) == name
 		})
 		if index < 0 {
-			fmt.Fprintf(stderr, "build-cache: skipped %s, which is not one of the outputs\n", name)
+			fmt.Fprintf(stderr, "build-cache: skipped %s, which isn't one of the outputs\n", name)
 
 			if header.Typeflag == tar.TypeDir {
-				skipping = strings.TrimSuffix(name, "/") + "/"
+				skippedPrefix = strings.TrimSuffix(name, "/") + "/"
 			}
 
 			continue
@@ -372,12 +373,12 @@ func unpackOutputs(reader io.Reader, outputs []string, stderr io.Writer) error {
 	}
 
 	if !slices.ContainsFunc(unpacked, func(temporary string) bool { return temporary != "" }) {
-		return errors.New("the archive holds none of the outputs")
+		return errors.New("none of the outputs are in the archive")
 	}
 
 	for i, output := range outputs {
 		if unpacked[i] == "" {
-			fmt.Fprintf(stderr, "build-cache: kept %s, which is not in the archive\n", output)
+			fmt.Fprintf(stderr, "build-cache: kept %s, which isn't in the archive\n", output)
 
 			continue
 		}

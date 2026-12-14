@@ -633,11 +633,11 @@ func TestSaveCachedSavesEachOutput(t *testing.T) {
 	}
 }
 
-// TestRestoreOutputsSavedAndAskedFor checks that only the outputs that are both saved under a key
-// and asked for are restored: any other saved output is skipped, entries and all, and any other
-// output asked for is left as it is, both noted on stderr. A key that holds none of the outputs
-// asked for, an output twice, or an archive cut part-way restores nothing, whatever was skipped.
-func TestRestoreOutputsSavedAndAskedFor(t *testing.T) {
+// TestRestoreArtifactRestoresSharedOutputs checks that only the outputs that are both saved under a
+// key and asked for are restored: any other saved output is skipped, with its entries, and any
+// other output asked for is left as it is, both noted on stderr. A key that holds none of the
+// outputs asked for, or one twice, or whose archive is cut part-way, restores nothing.
+func TestRestoreArtifactRestoresSharedOutputs(t *testing.T) {
 	memoryStore := memory.NewStore(memory.Config{})
 
 	server := httptest.NewServer(&httpcache.Cache{
@@ -656,7 +656,7 @@ func TestRestoreOutputsSavedAndAskedFor(t *testing.T) {
 	other := filepath.Join(dir, "other")
 	bin := filepath.Join(app, "bin")
 
-	entries := []testEntry{
+	archive := []testEntry{
 		{name: deps + "/", mode: 0o755, kind: tar.TypeDir},
 		{name: deps + "/lock", mode: 0o644, kind: tar.TypeReg, contents: "deps"},
 		{name: app + "/", mode: 0o755, kind: tar.TypeDir},
@@ -664,27 +664,27 @@ func TestRestoreOutputsSavedAndAskedFor(t *testing.T) {
 		{name: app + "/bin/app", mode: 0o755, kind: tar.TypeReg, contents: "app"},
 		{name: log, mode: 0o644, kind: tar.TypeReg, contents: "log"},
 	}
-	putTestOutput(t, memoryStore, "key", entries)
-	putTestOutput(t, memoryStore, "twice", append(entries, entries[5]))
+	putTestOutput(t, memoryStore, "key", archive)
+	putTestOutput(t, memoryStore, "twice", append(slices.Clone(archive), archive[5]))
 
-	// Contents that don't compress, so the archive is cut after its first outputs.
+	// A log that doesn't compress, so that half the archive still holds the outputs before it.
 	contents := make([]byte, 1<<20)
 	rand.New(rand.NewSource(1)).Read(contents)
 
-	cut := buildTestOutput(t, append(entries[:5:5], testEntry{name: log, mode: 0o644, kind: tar.TypeReg, contents: string(contents)}))
+	cut := buildTestOutput(t, append(slices.Clone(archive[:5]), testEntry{name: log, mode: 0o644, kind: tar.TypeReg, contents: string(contents)}))
 	putTestBytes(t, memoryStore, "cut", cut[:len(cut)/2])
 
-	restored := map[string]string{
+	files := map[string]string{
 		app:  filepath.Join(app, "bin", "app"),
 		deps: filepath.Join(deps, "lock"),
 		log:  log,
 	}
 
 	skipped := func(output string) string {
-		return "build-cache: skipped " + output + ", which is not one of the outputs\n"
+		return "build-cache: skipped " + output + ", which isn't one of the outputs\n"
 	}
 	kept := func(output string) string {
-		return "build-cache: kept " + output + ", which is not in the archive\n"
+		return "build-cache: kept " + output + ", which isn't in the archive\n"
 	}
 
 	tests := []struct {
@@ -695,12 +695,12 @@ func TestRestoreOutputsSavedAndAskedFor(t *testing.T) {
 		wantStderr string
 		wantErr    bool
 	}{
-		{name: "an extra output", key: "key", asked: []string{log, app}, want: []string{log, app}, wantStderr: skipped(deps)},
-		{name: "a missing output", key: "key", asked: []string{other, app, deps, log}, want: []string{app, deps, log}, wantStderr: kept(other)},
-		{name: "an extra and a missing output", key: "key", asked: []string{app, other}, want: []string{app}, wantStderr: skipped(deps) + skipped(log) + kept(other)},
-		{name: "an output inside an extra one", key: "key", asked: []string{bin, log}, want: []string{log}, wantStderr: skipped(deps) + skipped(app) + kept(bin)},
-		{name: "no shared output", key: "key", asked: []string{other}, wantStderr: skipped(deps) + skipped(app) + skipped(log), wantErr: true},
-		{name: "an output twice", key: "twice", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
+		{name: "an output not asked for", key: "key", asked: []string{log, app}, want: []string{log, app}, wantStderr: skipped(deps)},
+		{name: "an output not saved", key: "key", asked: []string{other, app, deps, log}, want: []string{app, deps, log}, wantStderr: kept(other)},
+		{name: "outputs not asked for and not saved", key: "key", asked: []string{app, other}, want: []string{app}, wantStderr: skipped(deps) + skipped(log) + kept(other)},
+		{name: "an output inside one not asked for", key: "key", asked: []string{bin, log}, want: []string{log}, wantStderr: skipped(deps) + skipped(app) + kept(bin)},
+		{name: "no output saved", key: "key", asked: []string{other}, wantStderr: skipped(deps) + skipped(app) + skipped(log), wantErr: true},
+		{name: "an output saved twice", key: "twice", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
 		{name: "a cut archive", key: "cut", asked: []string{app, log}, wantStderr: skipped(deps), wantErr: true},
 	}
 
@@ -732,7 +732,7 @@ func TestRestoreOutputsSavedAndAskedFor(t *testing.T) {
 			for _, target := range targets {
 				file, want := target, "kept"
 				if slices.Contains(test.want, target) {
-					file, want = restored[target], filepath.Base(target)
+					file, want = files[target], filepath.Base(target)
 				}
 
 				if data, _ := os.ReadFile(file); string(data) != want {
@@ -740,13 +740,13 @@ func TestRestoreOutputsSavedAndAskedFor(t *testing.T) {
 				}
 			}
 
-			left, err := os.ReadDir(dir)
+			entries, err := os.ReadDir(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if len(left) != len(targets) {
-				t.Fatalf("got %d entries next to the outputs, want %d with no temporary ones", len(left), len(targets))
+			if len(entries) != len(targets) {
+				t.Fatalf("got %d entries next to the outputs, want %d with no temporary ones", len(entries), len(targets))
 			}
 		})
 	}
