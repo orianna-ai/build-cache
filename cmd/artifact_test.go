@@ -636,7 +636,8 @@ func TestSaveCachedSavesEachOutput(t *testing.T) {
 // TestRestoreArtifactRestoresSharedOutputs checks that only the outputs that are both saved under a
 // key and asked for are restored: any other saved output is skipped, with its entries, and any
 // other output asked for is left as it is, both noted on stderr. A key that holds none of the
-// outputs asked for, or one twice, or whose archive is cut part-way, restores nothing.
+// outputs asked for, or one twice, restores nothing, and nor does an archive cut in half, whose
+// last output doesn't compress so that the cut comes after the outputs before it.
 func TestRestoreArtifactRestoresSharedOutputs(t *testing.T) {
 	memoryStore := memory.NewStore(memory.Config{})
 
@@ -667,11 +668,10 @@ func TestRestoreArtifactRestoresSharedOutputs(t *testing.T) {
 	putTestOutput(t, memoryStore, "key", archive)
 	putTestOutput(t, memoryStore, "twice", append(slices.Clone(archive), archive[5]))
 
-	// A log that doesn't compress, so that half the archive still holds the outputs before it.
-	contents := make([]byte, 1<<20)
-	rand.New(rand.NewSource(1)).Read(contents)
+	incompressible := make([]byte, 1<<20)
+	rand.New(rand.NewSource(1)).Read(incompressible)
 
-	cut := buildTestOutput(t, append(slices.Clone(archive[:5]), testEntry{name: log, mode: 0o644, kind: tar.TypeReg, contents: string(contents)}))
+	cut := buildTestOutput(t, append(slices.Clone(archive[:5]), testEntry{name: log, mode: 0o644, kind: tar.TypeReg, contents: string(incompressible)}))
 	putTestBytes(t, memoryStore, "cut", cut[:len(cut)/2])
 
 	files := map[string]string{

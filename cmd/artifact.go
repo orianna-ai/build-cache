@@ -251,10 +251,11 @@ func packOutput(tarWriter *tar.Writer, output string, name string) error {
 	})
 }
 
-// restoreArtifact replaces `outputs` with the ones in the entry at `key`, or if there's none, the
+// restoreArtifact replaces each of `outputs` that's in the entry at `key`, or if there's none, the
 // entry stored most recently under the first of `restorePrefixes` that has one, and returns the key
-// it restored. It returns `store.ErrNotFound` if there's no entry to restore. Outputs that are only
-// in the entry or only in `outputs` are noted on `stderr`.
+// it restored. An output that's only in the entry or only in `outputs` is noted on `stderr`. It
+// returns `store.ErrNotFound` if there's no entry to restore, and fails if the entry holds none of
+// `outputs`.
 func restoreArtifact(
 	ctx context.Context,
 	httpAddress string,
@@ -301,9 +302,10 @@ func restoreArtifact(
 
 // unpackOutputs unpacks each of `outputs` in the archive next to where it goes, and only once the
 // whole archive has been read moves each into place, so an archive that fails to unpack leaves the
-// outputs as they were. An output in the archive that isn't one of `outputs` is skipped, and one of
-// `outputs` that isn't in the archive is left as it is, both noted on `stderr`. It fails if the
-// archive holds none of `outputs`.
+// outputs as they were. An output in the archive that isn't one of `outputs` is skipped, a
+// directory along with the entries that follow it under its name, and one of `outputs` that isn't
+// in the archive is left as it is, both noted on `stderr`. It fails if the archive holds none of
+// `outputs`, or holds one twice.
 func unpackOutputs(reader io.Reader, outputs []string, stderr io.Writer) error {
 	zstdReader, err := zstd.NewReader(reader)
 	if err != nil {
@@ -322,7 +324,6 @@ func unpackOutputs(reader io.Reader, outputs []string, stderr io.Writer) error {
 
 	entries := &tarEntries{reader: tar.NewReader(zstdReader)}
 
-	// A skipped directory's entries are those that follow it under this prefix.
 	skippedPrefix := ""
 
 	for {
