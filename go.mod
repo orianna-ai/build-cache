@@ -11,6 +11,7 @@ require (
 	github.com/bazelbuild/remote-apis v0.0.0-20261207155247-78a9395b6530
 	github.com/buildbarn/bb-remote-asset v0.0.0-20261103155306-e72be5ead773
 	github.com/buildbarn/bb-storage v0.0.0-20261204144057-12a331ca75bb
+	github.com/google/uuid v1.6.0
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
 	github.com/johannesboyne/gofakes3 v1.4.0
 	github.com/klauspost/compress v1.20.5
@@ -55,7 +56,6 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/go-jsonnet v0.22.0 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect

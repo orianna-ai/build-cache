@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.opentelemetry.io/contrib/exporters/autoexport"
 	"go.opentelemetry.io/otel"
@@ -40,15 +41,7 @@ var serveCmd = &cobra.Command{
 			return err
 		}
 
-		res, err := resource.New(
-			cmd.Context(),
-			resource.WithAttributes(
-				semconv.ServiceName("build-cache"),
-				semconv.ServiceVersion(version),
-			),
-			resource.WithFromEnv(),
-			resource.WithHost(),
-		)
+		res, err := newResource(cmd.Context())
 		if err != nil {
 			return err
 		}
@@ -76,4 +69,21 @@ var serveCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(serveCmd)
+}
+
+// newResource describes this process to whatever receives its metrics. Each process has its own
+// `service.instance.id`, so that two servers started with the same configuration, such as on two
+// hosts building the same repository, export separate series rather than overwrite each other's.
+// `OTEL_RESOURCE_ATTRIBUTES` adds to these attributes and overrides them.
+func newResource(ctx context.Context) (*resource.Resource, error) {
+	return resource.New(
+		ctx,
+		resource.WithAttributes(
+			semconv.ServiceInstanceID(uuid.NewString()),
+			semconv.ServiceName("build-cache"),
+			semconv.ServiceVersion(version),
+		),
+		resource.WithFromEnv(),
+		resource.WithHost(),
+	)
 }
