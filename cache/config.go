@@ -27,4 +27,8 @@ type Config struct {
 	// into its own cache, so it must be on the same volume, or every move fails with "Cross-device
 	// link". If it's empty, it's `os.TempDir`.
 	LLVMTempDir string
+
+	// RegistryAddress is the TCP address to serve the registry cache on, a pull-through mirror of
+	// container registries for Docker. If it's empty, the registry cache isn't served.
+	RegistryAddress string
 }

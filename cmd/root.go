@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	bazelAddress = "127.0.0.1:12322"
-	httpAddress  = "127.0.0.1:12321"
+	bazelAddress    = "127.0.0.1:12322"
+	httpAddress     = "127.0.0.1:12321"
+	registryAddress = "127.0.0.1:12323"
 )
 
 var goSocket = func() string {

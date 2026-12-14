@@ -26,6 +26,7 @@ eval "$(build-cache setup gradle)"
 eval "$(build-cache setup metro)"
 eval "$(build-cache setup nx)"
 eval "$(build-cache setup sccache)"
+eval "$(build-cache setup supabase)"
 eval "$(build-cache setup turbo)"
 eval "$(build-cache setup xcode)"
 ```
@@ -33,6 +34,12 @@ eval "$(build-cache setup xcode)"
 With Bazel 8.7 or later, `setup bazel` also shares the files Bazel downloads for external
 repositories, which it otherwise keeps in its repository cache. An older Bazel warns about a line
 of the bazelrc it doesn't know and keeps the HTTP cache.
+
+`serve` also runs a pull-through mirror of container registries on 127.0.0.1:12323, which keeps
+every layer it pulls in the bucket. `setup supabase` points the Supabase CLI's image pulls at it.
+Docker uses it for Docker Hub images when dockerd runs with `--registry-mirror
+http://127.0.0.1:12323`, and for any other registry's image when its name is prefixed with the
+mirror, as in `127.0.0.1:12323/ghcr.io/org/app`.
 
 Serve the build cache while you build:
 

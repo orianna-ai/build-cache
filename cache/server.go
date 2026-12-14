@@ -14,6 +14,7 @@ import (
 	"github.com/orianna-ai/build-cache/cache/golang"
 	"github.com/orianna-ai/build-cache/cache/http"
 	"github.com/orianna-ai/build-cache/cache/llvm"
+	"github.com/orianna-ai/build-cache/cache/registry"
 	"github.com/orianna-ai/build-cache/store"
 )
 
@@ -29,6 +30,9 @@ type Server struct {
 	llvmCache     *llvm.Cache
 	llvmListener  net.Listener
 	logger        *slog.Logger
+
+	registryCache    *registry.Cache
+	registryListener net.Listener
 }
 
 // NewServer constructs a server for `store`, and listens on the Bazel address, HTTP address, Go
@@ -60,6 +64,20 @@ func NewServer(config Config, store store.Store) (*Server, error) {
 
 		server.httpListener = listener
 		server.httpCache = &http.Cache{
+			Logger: logger,
+			Store:  store,
+		}
+	}
+
+	if config.RegistryAddress != "" {
+		listener, err := net.Listen("tcp", config.RegistryAddress)
+		if err != nil {
+			server.close()
+			return nil, err
+		}
+
+		server.registryListener = listener
+		server.registryCache = &registry.Cache{
 			Logger: logger,
 			Store:  store,
 		}
@@ -130,6 +148,17 @@ func (s *Server) Serve(ctx context.Context) error {
 		})
 	}
 
+	if s.registryCache != nil {
+		s.logger.Info(
+			"serving registry cache",
+			slog.String("address", s.registryListener.Addr().String()),
+		)
+
+		group.Go(func() error {
+			return s.registryCache.Serve(ctx, s.registryListener)
+		})
+	}
+
 	if s.goCache != nil {
 		s.logger.Info("serving go cache", slog.String("address", s.goListener.Addr().String()))
 
@@ -157,6 +186,10 @@ func (s *Server) close() {
 
 	if s.httpListener != nil {
 		s.httpListener.Close()
+	}
+
+	if s.registryListener != nil {
+		s.registryListener.Close()
 	}
 
 	if s.goListener != nil {
