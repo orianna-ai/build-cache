@@ -21,16 +21,15 @@ import (
 // Server serves a store to every build tool it has an address for, each in the protocol that tool
 // speaks.
 type Server struct {
-	bazelCache    *bazel.Cache
-	bazelListener net.Listener
-	goCache       *golang.Cache
-	goListener    net.Listener
-	httpCache     *http.Cache
-	httpListener  net.Listener
-	llvmCache     *llvm.Cache
-	llvmListener  net.Listener
-	logger        *slog.Logger
-
+	bazelCache       *bazel.Cache
+	bazelListener    net.Listener
+	goCache          *golang.Cache
+	goListener       net.Listener
+	httpCache        *http.Cache
+	httpListener     net.Listener
+	llvmCache        *llvm.Cache
+	llvmListener     net.Listener
+	logger           *slog.Logger
 	registryCache    *registry.Cache
 	registryListener net.Listener
 }
