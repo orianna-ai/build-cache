@@ -31,7 +31,7 @@ var setupCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(setupCmd)
 
-	setupCmd.PersistentFlags().Var(&setupFormat, "format", "shell, shell code to eval, or json, a JSON object of the environment variables to set, already resolved against the current environment (variables already set, or whose command isn't installed, are left out), as in Python: os.environ.update(json.loads(subprocess.check_output([\"build-cache\", \"setup\", \"all\", \"--format\", \"json\"])))")
+	setupCmd.PersistentFlags().Var(&setupFormat, "format", "how to print the variables: shell, code to eval, or json, an object of the variables to set")
 }
 
 // format is how setup prints the variables it sets.
