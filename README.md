@@ -30,6 +30,14 @@ eval "$(build-cache setup turbo)"
 eval "$(build-cache setup xcode)"
 ```
 
+Or, from a program that isn't a shell, `--format json` prints a JSON object of the environment
+variables to set, already resolved against the current environment: variables already set, or whose
+command isn't installed, are left out.
+
+```python
+os.environ.update(json.loads(subprocess.check_output(["build-cache", "setup", "all", "--format", "json"])))
+```
+
 With Bazel 8.7 or later, `setup bazel` also shares the files Bazel downloads for external
 repositories, which it otherwise keeps in its repository cache. An older Bazel warns about a line
 of the bazelrc it doesn't know and keeps the HTTP cache.

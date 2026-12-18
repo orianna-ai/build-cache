@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"maps"
 	"os/exec"
 	"testing"
 )
@@ -9,10 +10,12 @@ import (
 // as the HTTP cache's `/nx` path, that Nx Cloud is turned off so Nx uses it, and that a variable
 // that's already set is left as it is.
 func TestSetupNx(t *testing.T) {
-	script, err := setupNx("127.0.0.1:12321")
+	variables, err := setupNx("127.0.0.1:12321")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	script := shellCode(variables)
 
 	script = "set -eu\n" + script + `printf '%s %s' "$NX_SELF_HOSTED_REMOTE_CACHE_SERVER" "$NX_NO_CLOUD"`
 
@@ -39,6 +42,36 @@ func TestSetupNx(t *testing.T) {
 
 			if string(output) != test.want {
 				t.Fatalf("got %q, want %q", output, test.want)
+			}
+		})
+	}
+}
+
+// TestSetupNxJSON checks that json has Nx's self-hosted remote cache and Nx Cloud turned off, and leaves out a variable that's already set.
+func TestSetupNxJSON(t *testing.T) {
+	variables, err := setupNx("127.0.0.1:12321")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		env  map[string]string
+		want map[string]string
+	}{
+		{
+			name: "unset",
+			want: map[string]string{"NX_SELF_HOSTED_REMOTE_CACHE_SERVER": "http://127.0.0.1:12321/nx", "NX_NO_CLOUD": "true"},
+		},
+		{
+			name: "already set",
+			env:  map[string]string{"NX_SELF_HOSTED_REMOTE_CACHE_SERVER": "http://custom", "NX_NO_CLOUD": "false"},
+			want: map[string]string{},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveWith(t, variables, test.env); !maps.Equal(got, test.want) {
+				t.Fatalf("got %v, want %v", got, test.want)
 			}
 		})
 	}

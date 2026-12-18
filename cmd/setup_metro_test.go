@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +16,12 @@ func TestSetupMetro(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	script, err := setupMetro("127.0.0.1:12321")
+	variables, err := setupMetro("127.0.0.1:12321")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	script := shellCode(variables)
 
 	path := filepath.Join(home, ".build-cache", "metro.config.js")
 
@@ -60,5 +63,34 @@ func TestSetupMetro(t *testing.T) {
 		if !strings.Contains(string(got), want) {
 			t.Fatalf("got\n%s\nwant it to contain %s", got, want)
 		}
+	}
+}
+
+// TestSetupMetroJSON checks that json has Expo's Metro config as build-cache's, and leaves out a variable that's already set.
+func TestSetupMetroJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	variables, err := setupMetro("127.0.0.1:12321")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		env  map[string]string
+		want map[string]string
+	}{
+		{
+			name: "unset",
+			want: map[string]string{"EXPO_OVERRIDE_METRO_CONFIG": filepath.Join(home, ".build-cache", "metro.config.js")},
+		},
+		{name: "already set", env: map[string]string{"EXPO_OVERRIDE_METRO_CONFIG": "/custom.js"}, want: map[string]string{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveWith(t, variables, test.env); !maps.Equal(got, test.want) {
+				t.Fatalf("got %v, want %v", got, test.want)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,10 +13,12 @@ import (
 // ccache is on `PATH`, that a variable that's already set is left as it is, and that a shell that
 // exits on the first failure runs the code either way.
 func TestSetupCcache(t *testing.T) {
-	script, err := setupCcache("127.0.0.1:12321")
+	variables, err := setupCcache("127.0.0.1:12321")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	script := shellCode(variables)
 
 	bin := t.TempDir()
 
@@ -51,6 +54,50 @@ func TestSetupCcache(t *testing.T) {
 
 			if string(output) != test.want {
 				t.Fatalf("got %q, want %q", output, test.want)
+			}
+		})
+	}
+}
+
+// TestSetupCcacheJSON checks that json has ccache's remote storage unless it's already set, and
+// CMake's compiler launchers only where ccache is on `PATH` and they aren't already set.
+func TestSetupCcacheJSON(t *testing.T) {
+	variables, err := setupCcache("127.0.0.1:12321")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin := commandDir(t, "ccache")
+	storage := "http://127.0.0.1:12321/ccache"
+
+	for _, test := range []struct {
+		name string
+		env  map[string]string
+		want map[string]string
+	}{
+		{
+			name: "installed",
+			env:  map[string]string{"PATH": bin},
+			want: map[string]string{
+				"CCACHE_REMOTE_STORAGE":       storage,
+				"CMAKE_C_COMPILER_LAUNCHER":   "ccache",
+				"CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+			},
+		},
+		{
+			name: "not installed",
+			env:  map[string]string{"PATH": t.TempDir()},
+			want: map[string]string{"CCACHE_REMOTE_STORAGE": storage},
+		},
+		{
+			name: "already set",
+			env:  map[string]string{"PATH": bin, "CCACHE_REMOTE_STORAGE": "file:/cache", "CMAKE_C_COMPILER_LAUNCHER": "/custom"},
+			want: map[string]string{"CMAKE_CXX_COMPILER_LAUNCHER": "ccache"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveWith(t, variables, test.env); !maps.Equal(got, test.want) {
+				t.Fatalf("got %v, want %v", got, test.want)
 			}
 		})
 	}

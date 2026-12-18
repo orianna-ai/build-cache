@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,10 +55,12 @@ func TestSetupGo(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			script, err := setupGo(test.executable)
+			variables, err := setupGo(test.executable)
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			script := shellCode(variables)
 
 			command := exec.Command("/bin/sh", "-c", "set -eu\n"+script+`printf '%s' "$GOCACHEPROG"`)
 			command.Env = test.env
@@ -125,10 +128,12 @@ func TestSetupGoConnects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	script, err := setupGo(executable)
+	variables, err := setupGo(executable)
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	script := shellCode(variables)
 
 	module := t.TempDir()
 
@@ -163,5 +168,28 @@ func TestSetupGoConnects(t *testing.T) {
 func TestClientGo(t *testing.T) {
 	if err := clientGo(filepath.Join(t.TempDir(), "go.sock"), nil, nil); err == nil {
 		t.Fatal("got no error with no go cache")
+	}
+}
+
+// TestSetupGoJSON checks that json has GOCACHEPROG as client go, quoted the way the go command splits it, and leaves out a variable that's already set.
+func TestSetupGoJSON(t *testing.T) {
+	variables, err := setupGo("/usr/local/bin/build-cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		env  map[string]string
+		want map[string]string
+	}{
+		{name: "unset", want: map[string]string{"GOCACHEPROG": "'/usr/local/bin/build-cache' client go"}},
+		{name: "already set", env: map[string]string{"GOCACHEPROG": "/custom"}, want: map[string]string{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveWith(t, variables, test.env); !maps.Equal(got, test.want) {
+				t.Fatalf("got %v, want %v", got, test.want)
+			}
+		})
 	}
 }

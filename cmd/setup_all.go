@@ -1,22 +1,19 @@
 package cmd
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/spf13/cobra"
 )
 
 var setupAllCmd = &cobra.Command{
 	Use:   "all",
 	Short: "Point every build tool at the cache",
-	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the shell code they all print, for eval \"$(build-cache setup all)\".",
+	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the variables they all set, in the same order. With --format shell, the default, that's the shell code each prints, for eval \"$(build-cache setup all)\". With --format json, it's a JSON object of the environment variables to set, already resolved against the current environment: variables already set, or whose command isn't installed, are left out. In Python: os.environ.update(json.loads(subprocess.check_output([\"build-cache\", \"setup\", \"all\", \"--format\", \"json\"])))",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		script, err := setupAll(bazelAddress, executable(), httpAddress, llvmSocket)
+		setups, err := setupAll(bazelAddress, executable(), httpAddress, llvmSocket)
 		cobra.CheckErr(err)
 
-		fmt.Fprint(cmd.OutOrStdout(), script)
+		cobra.CheckErr(setupFormat.write(cmd.OutOrStdout(), setups...))
 	},
 }
 
@@ -24,30 +21,30 @@ func init() {
 	setupCmd.AddCommand(setupAllCmd)
 }
 
-// setupAll sets up every build tool, and returns their shell code together.
-func setupAll(bazelAddress string, executable string, httpAddress string, llvmSocket string) (string, error) {
-	setups := []func() (string, error){
-		func() (string, error) { return setupBazel(bazelAddress, httpAddress) },
-		func() (string, error) { return setupCcache(httpAddress) },
-		func() (string, error) { return setupGo(executable) },
-		func() (string, error) { return setupGradle(httpAddress) },
-		func() (string, error) { return setupMetro(httpAddress) },
-		func() (string, error) { return setupNx(httpAddress) },
-		func() (string, error) { return setupSccache(httpAddress) },
-		func() (string, error) { return setupTurbo(httpAddress) },
-		func() (string, error) { return setupXcode(llvmSocket) },
+// setupAll sets up every build tool, and returns the variables of each, in order.
+func setupAll(bazelAddress string, executable string, httpAddress string, llvmSocket string) ([][]variable, error) {
+	setups := []func() ([]variable, error){
+		func() ([]variable, error) { return setupBazel(bazelAddress, httpAddress) },
+		func() ([]variable, error) { return setupCcache(httpAddress) },
+		func() ([]variable, error) { return setupGo(executable) },
+		func() ([]variable, error) { return setupGradle(httpAddress) },
+		func() ([]variable, error) { return setupMetro(httpAddress) },
+		func() ([]variable, error) { return setupNx(httpAddress) },
+		func() ([]variable, error) { return setupSccache(httpAddress) },
+		func() ([]variable, error) { return setupTurbo(httpAddress) },
+		func() ([]variable, error) { return setupXcode(llvmSocket) },
 	}
 
-	var script strings.Builder
+	variables := make([][]variable, 0, len(setups))
 
 	for _, setup := range setups {
-		output, err := setup()
+		setupVariables, err := setup()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 
-		script.WriteString(output)
+		variables = append(variables, setupVariables)
 	}
 
-	return script.String(), nil
+	return variables, nil
 }
