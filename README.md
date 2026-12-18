@@ -30,12 +30,11 @@ eval "$(build-cache setup turbo)"
 eval "$(build-cache setup xcode)"
 ```
 
-A program that isn't a shell can ask for JSON instead: `--format json` prints only the variables to
-set, after checking against its caller's environment and PATH what the shell code would check.
+Or, from a program that isn't a shell, `--format json` prints a JSON object of the environment
+variables to set, already resolved against the current environment: variables already set, or whose
+command isn't installed, are left out.
 
 ```python
-import json, os, subprocess
-
 os.environ.update(json.loads(subprocess.check_output(["build-cache", "setup", "all", "--format", "json"])))
 ```
 

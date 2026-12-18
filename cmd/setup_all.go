@@ -7,7 +7,7 @@ import (
 var setupAllCmd = &cobra.Command{
 	Use:   "all",
 	Short: "Point every build tool at the cache",
-	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the variables they all set, in the same order. With --format shell, the default, that's the shell code each prints, for eval \"$(build-cache setup all)\". With --format json, it's one JSON object of the variables to set in the current environment, for programs that aren't shells.",
+	Long:  "Point every build tool at the cache, the way each tool's own setup command does, and print the variables they all set, in the same order. With --format shell, the default, that's the shell code each prints, for eval \"$(build-cache setup all)\". With --format json, it's a JSON object of the environment variables to set, already resolved against the current environment: variables already set, or whose command isn't installed, are left out. In Python: os.environ.update(json.loads(subprocess.check_output([\"build-cache\", \"setup\", \"all\", \"--format\", \"json\"])))",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		setups, err := setupAll(bazelAddress, executable(), httpAddress, llvmSocket)

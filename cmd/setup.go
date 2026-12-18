@@ -23,15 +23,15 @@ var setupCmd = &cobra.Command{
 
 --format shell, the default, prints shell code that checks those conditions itself, for eval "$(build-cache setup <tool>)".
 
---format json checks them against build-cache's own environment and PATH, which are its caller's, and prints a JSON object of only the variables to set, as {"NAME": "value"}. A program that runs build-cache sets them in its own environment, as in Python:
+--format json prints a JSON object of the environment variables to set, {"NAME": "value"}, already resolved against the current environment: variables already set, or whose command isn't installed, are left out. In Python:
 
-  import json, os, subprocess; os.environ.update(json.loads(subprocess.check_output(["build-cache", "setup", "all", "--format", "json"])))`,
+  os.environ.update(json.loads(subprocess.check_output(["build-cache", "setup", "all", "--format", "json"])))`,
 }
 
 func init() {
 	rootCmd.AddCommand(setupCmd)
 
-	setupCmd.PersistentFlags().Var(&setupFormat, "format", "how to print the variables to set: shell, as shell code to eval, or json, as an object of only the variables to set in the current environment")
+	setupCmd.PersistentFlags().Var(&setupFormat, "format", "shell, shell code to eval, or json, a JSON object of the environment variables to set, already resolved against the current environment (variables already set, or whose command isn't installed, are left out), as in Python: os.environ.update(json.loads(subprocess.check_output([\"build-cache\", \"setup\", \"all\", \"--format\", \"json\"])))")
 }
 
 // format is how setup prints the variables it sets.
