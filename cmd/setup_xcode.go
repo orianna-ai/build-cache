@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"al.essio.dev/pkg/shellescape"
 	"github.com/spf13/cobra"
 )
 
@@ -20,10 +19,10 @@ var setupXcodeCmd = &cobra.Command{
 	Long:  "Write an xcconfig that points Xcode's compilation cache at the llvm cache, to ~/.build-cache/xcode.xcconfig, and export XCODE_XCCONFIG_FILE, which points xcodebuild at it. If XCODE_XCCONFIG_FILE is already set, add an optional include of ~/.build-cache/xcode.xcconfig to the end of the file it names instead, so build-cache's settings take precedence.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		script, err := setupXcode(llvmSocket)
+		variables, err := setupXcode(llvmSocket)
 		cobra.CheckErr(err)
 
-		fmt.Fprint(cmd.OutOrStdout(), script)
+		cobra.CheckErr(setupFormat.write(cmd.OutOrStdout(), variables))
 	},
 }
 
@@ -32,12 +31,12 @@ func init() {
 }
 
 // setupXcode writes an xcconfig that turns on compilation caching against the LLVM cache. It
-// includes it from the xcconfig `XCODE_XCCONFIG_FILE` already names, or returns the shell code that
+// includes it from the xcconfig `XCODE_XCCONFIG_FILE` already names, or returns the variable that
 // sets it.
-func setupXcode(llvmSocket string) (string, error) {
+func setupXcode(llvmSocket string) ([]variable, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	path := filepath.Join(home, ".build-cache", "xcode.xcconfig")
@@ -50,20 +49,18 @@ COMPILATION_CACHE_REMOTE_SERVICE_PATH = %s
 `, llvmSocket)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	if err := os.WriteFile(path, []byte(xcconfig), 0o644); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	if existing := os.Getenv("XCODE_XCCONFIG_FILE"); existing != "" && existing != path {
-		return "", includeXcconfig(existing, path)
+		return nil, includeXcconfig(existing, path)
 	}
 
-	return fmt.Sprintf(`
-[ -n "${XCODE_XCCONFIG_FILE:-}" ] || export XCODE_XCCONFIG_FILE=%s
-`, shellescape.Quote(path)), nil
+	return []variable{{Name: "XCODE_XCCONFIG_FILE", Value: path}}, nil
 }
 
 // includeXcconfig adds an `#include?` of `path` to `xcconfig`, unless it already has one.

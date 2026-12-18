@@ -19,10 +19,10 @@ var setupBazelCmd = &cobra.Command{
 	Long:  "Point Bazel's remote cache at the http cache, with a bazelrc at ~/.build-cache/bazelrc that ~/.bazelrc imports with try-import. The import is added to ~/.bazelrc if it isn't there yet. It sets no environment variables. Bazel 8.7 or later is pointed at the bazel cache instead, for its remote cache and its remote downloader, so that it also reads the files of external repositories from the cache, and downloads one itself if the cache can't. That's a second bazelrc, ~/.build-cache/bazelrc.8.7.0, named for the first Bazel that reads it, which the first imports with try-import-if-bazel-version. An older Bazel warns that it doesn't know that line and keeps the http cache.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		script, err := setupBazel(bazelAddress, httpAddress)
+		variables, err := setupBazel(bazelAddress, httpAddress)
 		cobra.CheckErr(err)
 
-		fmt.Fprint(cmd.OutOrStdout(), script)
+		cobra.CheckErr(setupFormat.write(cmd.OutOrStdout(), variables))
 	},
 }
 
@@ -32,16 +32,16 @@ func init() {
 
 // setupBazel writes a bazelrc that points Bazel at the HTTP cache, or from Bazel 8.7 at the Bazel
 // cache, and imports it from ~/.bazelrc. It sets no variables.
-func setupBazel(bazelAddress string, httpAddress string) (string, error) {
+func setupBazel(bazelAddress string, httpAddress string) ([]variable, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	path := filepath.Join(home, ".build-cache", "bazelrc")
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	bazelrc := fmt.Sprintf("build --remote_cache=http://%s/bazel\n", httpAddress)
@@ -64,17 +64,17 @@ common --incompatible_remote_local_fallback_for_remote_cache
 		versionedPath := path + "." + versioned.version
 
 		if err := os.WriteFile(versionedPath, []byte(versioned.bazelrc), 0o644); err != nil {
-			return "", err
+			return nil, err
 		}
 
 		bazelrc += fmt.Sprintf("try-import-if-bazel-version >=%s %s\n", versioned.version, versionedPath)
 	}
 
 	if err := os.WriteFile(path, []byte(bazelrc), 0o644); err != nil {
-		return "", err
+		return nil, err
 	}
 
-	return "", importBazelrc(filepath.Join(home, ".bazelrc"), path)
+	return nil, importBazelrc(filepath.Join(home, ".bazelrc"), path)
 }
 
 // importBazelrc adds a `try-import` of `path` to `bazelrc`, unless it already has one.

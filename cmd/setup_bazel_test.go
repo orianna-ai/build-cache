@@ -19,13 +19,13 @@ func TestSetupBazel(t *testing.T) {
 	}
 
 	for range 2 {
-		script, err := setupBazel("127.0.0.1:12322", "127.0.0.1:12321")
+		variables, err := setupBazel("127.0.0.1:12322", "127.0.0.1:12321")
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if script != "" {
-			t.Fatalf("got %q, want no shell code", script)
+		if len(variables) != 0 {
+			t.Fatalf("got %v, want no variables", variables)
 		}
 	}
 

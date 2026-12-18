@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"al.essio.dev/pkg/shellescape"
 	"github.com/spf13/cobra"
 )
 
@@ -15,10 +14,10 @@ var setupMetroCmd = &cobra.Command{
 	Long:  "Write a Metro config that loads the project's own Metro config and adds the http cache to its cache stores, to ~/.build-cache/metro.config.js, and export EXPO_OVERRIDE_METRO_CONFIG, which points Expo at it. Metro has no global config, so other builds only use it through --config ~/.build-cache/metro.config.js.",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		script, err := setupMetro(httpAddress)
+		variables, err := setupMetro(httpAddress)
 		cobra.CheckErr(err)
 
-		fmt.Fprint(cmd.OutOrStdout(), script)
+		cobra.CheckErr(setupFormat.write(cmd.OutOrStdout(), variables))
 	},
 }
 
@@ -27,11 +26,11 @@ func init() {
 }
 
 // setupMetro writes a Metro config that adds the HTTP cache to a project's own config, and returns
-// the shell code that points Expo at it.
-func setupMetro(httpAddress string) (string, error) {
+// the variable that points Expo at it.
+func setupMetro(httpAddress string) ([]variable, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	path := filepath.Join(home, ".build-cache", "metro.config.js")
@@ -62,14 +61,12 @@ module.exports = (async () => {
 `, httpAddress)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
-		return "", err
+		return nil, err
 	}
 
-	return fmt.Sprintf(`
-[ -n "${EXPO_OVERRIDE_METRO_CONFIG:-}" ] || export EXPO_OVERRIDE_METRO_CONFIG=%s
-`, shellescape.Quote(path)), nil
+	return []variable{{Name: "EXPO_OVERRIDE_METRO_CONFIG", Value: path}}, nil
 }

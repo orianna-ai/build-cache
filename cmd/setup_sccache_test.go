@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,10 +18,12 @@ func TestSetupSccache(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	script, err := setupSccache("127.0.0.1:12321")
+	variables, err := setupSccache("127.0.0.1:12321")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	script := shellCode(variables)
 
 	config := filepath.Join(home, ".build-cache", "sccache.toml")
 
@@ -70,6 +73,49 @@ disable_create_dir = true
 
 			if string(output) != test.want {
 				t.Fatalf("got %q, want %q", output, test.want)
+			}
+		})
+	}
+}
+
+// TestSetupSccacheJSON checks that json has sccache's config unless it's already set, and Cargo's
+// compiler wrapper only where sccache is on `PATH` and it isn't already set.
+func TestSetupSccacheJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	variables, err := setupSccache("127.0.0.1:12321")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin := commandDir(t, "sccache")
+	config := filepath.Join(home, ".build-cache", "sccache.toml")
+
+	for _, test := range []struct {
+		name string
+		env  map[string]string
+		want map[string]string
+	}{
+		{
+			name: "installed",
+			env:  map[string]string{"PATH": bin},
+			want: map[string]string{"SCCACHE_CONF": config, "RUSTC_WRAPPER": "sccache"},
+		},
+		{
+			name: "not installed",
+			env:  map[string]string{"PATH": t.TempDir()},
+			want: map[string]string{"SCCACHE_CONF": config},
+		},
+		{
+			name: "already set",
+			env:  map[string]string{"PATH": bin, "SCCACHE_CONF": "/custom.toml", "RUSTC_WRAPPER": "/custom"},
+			want: map[string]string{},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveWith(t, variables, test.env); !maps.Equal(got, test.want) {
+				t.Fatalf("got %v, want %v", got, test.want)
 			}
 		})
 	}

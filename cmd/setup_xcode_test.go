@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +16,12 @@ func TestSetupXcode(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XCODE_XCCONFIG_FILE", "")
 
-	script, err := setupXcode("/tmp/llvm.sock")
+	variables, err := setupXcode("/tmp/llvm.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	script := shellCode(variables)
 
 	path := filepath.Join(home, ".build-cache", "xcode.xcconfig")
 
@@ -93,13 +96,13 @@ func TestSetupXcodeInclude(t *testing.T) {
 			}
 
 			for range 2 {
-				script, err := setupXcode("/tmp/llvm.sock")
+				variables, err := setupXcode("/tmp/llvm.sock")
 				if err != nil {
 					t.Fatal(err)
 				}
 
-				if script != "" {
-					t.Fatalf("got %q, want no shell code", script)
+				if len(variables) != 0 {
+					t.Fatalf("got %v, want no variables", variables)
 				}
 			}
 
@@ -112,6 +115,40 @@ func TestSetupXcodeInclude(t *testing.T) {
 
 			if string(got) != test.want+include {
 				t.Fatalf("got\n%s\nwant\n%s", got, test.want+include)
+			}
+		})
+	}
+}
+
+// TestSetupXcodeJSON checks that json has Xcode's xcconfig as build-cache's, and leaves out a variable that's already set.
+func TestSetupXcodeJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XCODE_XCCONFIG_FILE", "")
+
+	variables, err := setupXcode("/tmp/llvm.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		env  map[string]string
+		want map[string]string
+	}{
+		{
+			name: "unset",
+			want: map[string]string{"XCODE_XCCONFIG_FILE": filepath.Join(home, ".build-cache", "xcode.xcconfig")},
+		},
+		{
+			name: "already set to it",
+			env:  map[string]string{"XCODE_XCCONFIG_FILE": filepath.Join(home, ".build-cache", "xcode.xcconfig")},
+			want: map[string]string{},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveWith(t, variables, test.env); !maps.Equal(got, test.want) {
+				t.Fatalf("got %v, want %v", got, test.want)
 			}
 		})
 	}
