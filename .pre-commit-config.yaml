@@ -51,9 +51,8 @@ repos:
     hooks:
       - id: yamlfmt
   # Security
-  - repo: local
+  - repo: https://github.com/semgrep/pre-commit
+    rev: v1.190.0
     hooks:
-      - id: opengrep
-        name: opengrep
-        entry: opengrep scan --config p/default --error --quiet --skip-unknown-extensions
-        language: system
+      - id: semgrep
+        args: ["scan", "--config", "p/default", "--error", "--metrics=off", "--disable-version-check", "--quiet", "--skip-unknown-extensions"]

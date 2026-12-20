@@ -47,10 +47,6 @@ jobs:
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', 'go.mod') }}
-      - run: |
-          sudo curl -fsSL -o /usr/local/bin/opengrep https://github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_x86
-          echo "c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74  /usr/local/bin/opengrep" | sha256sum -c -
-          sudo chmod +x /usr/local/bin/opengrep
       - run: python -m pip install pre-commit
       - run: pre-commit run --show-diff-on-failure --color=always ${{ env.BASE_SHA && format('--from-ref {0} --to-ref HEAD', env.BASE_SHA) || '--all-files' }}
         env:
