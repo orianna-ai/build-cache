@@ -55,5 +55,5 @@ repos:
     hooks:
       - id: opengrep
         name: opengrep
-        entry: opengrep scan --config p/default --error --quiet --skip-unknown-extensions --exclude-rule yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        entry: opengrep scan --config p/default --error --quiet --skip-unknown-extensions
         language: system
