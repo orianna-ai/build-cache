@@ -50,3 +50,10 @@ repos:
     rev: v0.21.0
     hooks:
       - id: yamlfmt
+  # Security
+  - repo: local
+    hooks:
+      - id: opengrep
+        name: opengrep
+        entry: opengrep scan --config p/default --error --quiet --skip-unknown-extensions --exclude-rule yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        language: system
