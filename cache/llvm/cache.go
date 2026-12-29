@@ -50,6 +50,7 @@ func (c *Cache) Serve(ctx context.Context, listener net.Listener) error {
 		grpc.MaxSendMsgSize(math.MaxInt32),
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(
+			measure,
 			logging.UnaryServerInterceptor(
 				logging.LoggerFunc(func(ctx context.Context, level logging.Level, msg string, fields ...any) {
 					c.Logger.Log(ctx, slog.Level(level), msg, fields...)
